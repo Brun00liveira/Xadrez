@@ -1,6 +1,6 @@
 import {
   Chess, CATS, ORDER, pieceImg, badge, esc, fmtSan, parseGame, winPct, fmtEval, pvToSan,
-  playerAccuracy, analyzeGame, jobs, ccFetch, ccArchivesUrl, ccSide, ccOutcome, CC_TIME,
+  playerAccuracy, analyzeGame, jobs, ccFetch, ccArchivesUrl, ccSide, ccOutcome, CC_TIME, ENGINE, explainMove,
 } from './core.js';
 import { initStats, showStats } from './stats.js';
 
@@ -22,11 +22,11 @@ async function runAnalysis() {
   const token = jobs.claim();
   state.token = token;
   state.analyzing = true;
-  const depth = +$('#depth').value;
+  const level = $('#level').value;
   setStatus('Carregando o motor…', 0.02, 'busy');
 
   try {
-    const ok = await analyzeGame(game, depth, {
+    const ok = await analyzeGame(game, level, {
       token,
       onStep: (i, N, cached) => {
         if (!jobs.alive(token) || cached) return;
@@ -94,6 +94,7 @@ function render(scroll = true, animate = true) {
   renderEval();
   renderPlayers();
   renderComment();
+  renderLines();
   updateMoves(scroll);
   updateSummary();
   renderGraph();
@@ -147,12 +148,17 @@ function renderBoard(animate) {
     if (bKey) slot.style.transform = translate(last.to);
   }
 
+  // verde: o que devia ter sido jogado · vermelha: a resposta do adversário depois de um lance ruim
   const showArrow = last && last.cls && last.bestSan && !['melhor', 'otima', 'brilhante', 'forcado'].includes(last.cls);
   const best = showArrow ? game.positions[state.cur - 1].best : null;
-  const aKey = best ? `${state.cur}|${best}|${state.flipped}` : '';
+  const isBad = last && ['imprecisao', 'erro', 'perdida', 'capivarada'].includes(last.cls);
+  const threat = isBad && !game.positions[state.cur].result ? game.positions[state.cur].best : null;
+  const aKey = best || threat ? `${state.cur}|${best}|${threat}|${state.flipped}` : '';
   if (aKey !== ui.arrowKey) {
     ui.arrowKey = aKey;
-    $('#arrows').innerHTML = best ? `<path d="${arrowPath(best.slice(0, 2), best.slice(2, 4))}" fill="#7cc04a"/>` : '';
+    $('#arrows').innerHTML =
+      (threat ? `<path class="threat" d="${arrowPath(threat.slice(0, 2), threat.slice(2, 4))}" fill="#e0533f"/>` : '')
+      + (best ? `<path d="${arrowPath(best.slice(0, 2), best.slice(2, 4))}" fill="#7cc04a"/>` : '');
   }
 }
 
@@ -295,11 +301,9 @@ function renderComment() {
     perdida:    'O adversário tinha acabado de errar e a chance passou.',
     capivarada: 'Lance muito ruim, muda o rumo da partida.',
   };
-  const mateFor = ev => (ev && ev.mate != null ? (ev.mate > 0 ? 'w' : 'b') : null);
-  let extra = '';
-  if (P.eval && P.eval.result && P.eval.result !== 'draw') extra = ' Xeque-mate!';
-  else if (mateFor(P.eval) && mateFor(P.eval) !== m.color) extra = ` Agora o adversário tem mate em ${Math.abs(P.eval.mate)}.`;
-  else if (mateFor(prevP.eval) === m.color && mateFor(P.eval) !== m.color) extra = ` Havia mate em ${Math.abs(prevP.eval.mate)}.`;
+  // explicação do lance (material, tática, mate); sem ela, usa o texto genérico
+  const why = explainMove(game, state.cur - 1, state.pt);
+  const extra = P.eval && P.eval.result && P.eval.result !== 'draw' ? ' Xeque-mate!' : '';
 
   let best = '';
   if (m.bestSan) {
@@ -309,7 +313,30 @@ function renderComment() {
       + `</div>`;
   }
   setHTML(box, wrap(`<div class="head">${badge(m.cls)} ${label} <span class="cat-name">${CATS[m.cls].label}</span> ${evHtml}</div>
-    <div class="text">${TEXT[m.cls]}${extra}</div>${best}`));
+    <div class="text">${why || TEXT[m.cls] + extra}</div>${best}`));
+}
+
+/* ------------------------------------------------------------------ */
+/* Linhas do motor (as 3 melhores continuações da posição atual)       */
+/* ------------------------------------------------------------------ */
+function renderLines() {
+  const box = $('#lines');
+  const game = state.game;
+  const P = game ? game.positions[state.cur] : null;
+  if (!P) { setHTML(box, '<div class="lines-empty">As melhores continuações aparecem aqui.</div>'); return; }
+  if (P.result) {
+    setHTML(box, `<div class="lines-empty">${P.result === 'draw' ? 'Empate: não há lances a analisar.' : 'Xeque-mate.'}</div>`);
+    return;
+  }
+  if (!P.lines || !P.lines.length) {
+    setHTML(box, `<div class="lines-empty">${P.eval ? 'Sem linhas salvas para esta posição.' : 'Analisando esta posição…'}</div>`);
+    return;
+  }
+  const depth = P.lines[0].depth;
+  setHTML(box, P.lines.map(l => `<div class="line">
+      <span class="eval${winPct(l.ev) < 50 ? ' neg' : ''}">${fmtEval(l.ev)}</span>
+      <span class="pv">${pvToSan(P.fen, l.pv, state.pt, 8)}</span>
+    </div>`).join('') + (depth ? `<div class="lines-depth">profundidade ${depth}</div>` : ''));
 }
 
 /* ------------------------------------------------------------------ */
@@ -474,7 +501,7 @@ $('#btnFlip').onclick = () => { state.flipped = !state.flipped; render(false); }
 $('#btnAnalyze').onclick = () => loadAndAnalyze();
 $('#moves').onclick = e => { const el = e.target.closest('.mv[data-i]'); if (el) { stopPlay(); go(+el.dataset.i); } };
 $('#notation').onchange = e => { state.pt = e.target.value === 'pt'; buildMoves(); commentKey = ''; render(false); };
-$('#depth').onchange = () => { if (state.game) runAnalysis(); };
+$('#level').onchange = () => { localStorage.setItem('level', $('#level').value); if (state.game) runAnalysis(); };
 $('#graphWrap').onclick = e => {
   if (!state.game) return;
   const rect = e.currentTarget.getBoundingClientRect();
@@ -633,6 +660,13 @@ const EXEMPLO = `[Event "Paris"]
 14. Td1 De6 15. Bxd7+ Cxd7 16. Db8+ Cxb8 17. Td8# 1-0`;
 
 $('#btnExample').onclick = () => { $('#pgn').value = EXEMPLO; state.flipped = false; loadAndAnalyze(); };
+
+$('#engineTag').textContent = `${ENGINE.name} · ${ENGINE.threads} ${ENGINE.threads > 1 ? 'threads' : 'thread'}`;
+$('#engineTag').title = ENGINE.threads > 1
+  ? 'Usando vários núcleos do processador'
+  : 'Usando 1 núcleo (o navegador não liberou várias threads)';
+const savedLevel = localStorage.getItem('level');
+if (savedLevel && $(`#level option[value="${savedLevel}"]`)) $('#level').value = savedLevel;
 
 const savedUser = localStorage.getItem('ccUser');
 if (savedUser) $('#ccUser').value = savedUser;

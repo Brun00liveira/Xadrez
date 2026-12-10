@@ -6,6 +6,7 @@
 <title>Analisador de Xadrez</title>
 <link rel="icon" href="pieces/wN.svg">
 <link rel="stylesheet" href="style.css">
+<script src="coi.js"></script>
 </head>
 <body>
 <div class="top-progress" id="topProgress"></div>
@@ -105,11 +106,12 @@
       </div>
 
       <div class="options">
-        <label>Profundidade
-          <select id="depth">
-            <option value="10">Rápida</option>
-            <option value="14" selected>Normal</option>
-            <option value="18">Profunda</option>
+        <label>Força
+          <select id="level">
+            <option value="rapida" selected>Rápida (até 0,5 s)</option>
+            <option value="normal">Normal (até 1 s)</option>
+            <option value="forte">Forte (até 3 s)</option>
+            <option value="maxima">Máxima (até 5 s)</option>
           </select>
         </label>
         <label>Notação
@@ -124,6 +126,11 @@
         <div class="progress"><div id="progressFill"></div></div>
         <span id="statusText">Busque uma partida ou cole um PGN.</span>
       </div>
+    </div>
+
+    <div class="card lines-card">
+      <div class="card-title lines-title">Linhas do motor <span class="engine-tag" id="engineTag"></span></div>
+      <div id="lines"></div>
     </div>
 
     <div class="card" id="summaryCard" hidden>
@@ -173,7 +180,7 @@
   <div id="stBody"></div>
 </main>
 
-<footer class="foot">Motor Stockfish 17.1 (GPL) · Peças cburnett de Colin M.L. Burnett</footer>
+<footer class="foot">Motor Stockfish 19 Lite (GPL) · Peças cburnett de Colin M.L. Burnett</footer>
 
 <script type="module" src="app.js"></script>
 </body>

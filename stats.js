@@ -5,7 +5,7 @@ import {
 } from './core.js';
 
 const $ = s => document.querySelector(s);
-const STATS_DEPTH = 10;                 // rápido o bastante para dezenas de partidas
+const STATS_LEVEL = 'lote';             // rápido o bastante para dezenas de partidas
 const MIN_N = 20;                       // lances mínimos para uma barra/insight valer
 
 const S = { user: '', tc: 'all', items: [], token: 0, running: false, paused: false, animate: false, rating: [] };
@@ -113,7 +113,7 @@ async function engineLoop(token) {
     status(`Analisando suas partidas com o motor… ${k + 1} de ${n}`, k / n, 'busy');
     let ok;
     try {
-      ok = await analyzeGame(it.game, STATS_DEPTH, { token, onStep: (i, N) => { if (jobs.alive(token)) progress((k + i / N) / n); } });
+      ok = await analyzeGame(it.game, STATS_LEVEL, { token, onStep: (i, N) => { if (jobs.alive(token)) progress((k + i / N) / n); } });
     } catch (e) {
       S.running = false;
       status('Erro no motor: ' + e.message, 0, 'error');

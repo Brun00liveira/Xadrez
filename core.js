@@ -2,7 +2,23 @@
 import { Chess } from './lib/chess.js';
 export { Chess };
 
-const ENGINE_PATH = 'engine/stockfish-17.1-lite-single-03e3232.js';
+// Stockfish 19 Lite. Com a página isolada (sw.js), usa a versão com várias threads.
+const MULTI = typeof SharedArrayBuffer !== 'undefined' && self.crossOriginIsolated === true;
+const ENGINE_PATH = MULTI ? 'engine/stockfish-19-lite.js' : 'engine/stockfish-19-lite-single.js';
+export const ENGINE = {
+  name: 'Stockfish 19 Lite',
+  threads: MULTI ? Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1)) : 1,
+  lines: 3,
+};
+
+// Quanto o motor pensa em cada posição (o que chegar primeiro: profundidade ou tempo).
+export const LEVELS = {
+  lote:   { rank: 0, go: 'depth 12 movetime 300',  label: 'Lote' },
+  rapida: { rank: 1, go: 'depth 16 movetime 500',  label: 'Rápida (até 0,5 s por lance)' },
+  normal: { rank: 2, go: 'depth 24 movetime 1000', label: 'Normal (até 1 s por lance)' },
+  forte:  { rank: 3, go: 'depth 30 movetime 3000', label: 'Forte (até 3 s por lance)' },
+  maxima: { rank: 4, go: 'depth 40 movetime 5000', label: 'Máxima (até 5 s por lance)' },
+};
 
 /* ------------------------------------------------------------------ */
 /* Categorias                                                          */
@@ -54,7 +70,9 @@ class Engine {
       };
       this.waitFor(l => l.startsWith('uciok'))
         .then(() => {
-          this.send('setoption name MultiPV value 2');
+          if (ENGINE.threads > 1) this.send(`setoption name Threads value ${ENGINE.threads}`);
+          this.send('setoption name Hash value 32');
+          this.send(`setoption name MultiPV value ${ENGINE.lines}`);
           this.send('isready');
           return this.waitFor(l => l.startsWith('readyok'));
         })
@@ -74,7 +92,7 @@ class Engine {
 
   stop() { this.send('stop'); }
 
-  analyze(fen, depth) {
+  analyze(fen, go) {
     const run = () => new Promise(res => {
       const lines = {};
       const h = l => {
@@ -98,7 +116,7 @@ class Engine {
       };
       this.handlers.add(h);
       this.send('position fen ' + fen);
-      this.send('go depth ' + depth);
+      this.send('go ' + go);
     });
     const p = this.queue.then(() => this.ready).then(run);
     this.queue = p.catch(() => {});
@@ -326,17 +344,209 @@ export function pvToSan(fen, pv, pt, max = 6) {
   return out.join(' ');
 }
 
+/* ------------------------------------------------------------------ */
+/* Explicar por que um lance é bom ou ruim                             */
+/* ------------------------------------------------------------------ */
+const PIECE_WORDS = {
+  p: ['peão', 'peões', 'm'], n: ['cavalo', 'cavalos', 'm'], b: ['bispo', 'bispos', 'm'],
+  r: ['torre', 'torres', 'f'], q: ['dama', 'damas', 'f'], k: ['rei', 'reis', 'm'],
+};
+const NUM = { m: ['', 'um', 'dois', 'três', 'quatro'], f: ['', 'uma', 'duas', 'três', 'quatro'] };
+
+function countMaterial(fen) {
+  const c = { w: { p: 0, n: 0, b: 0, r: 0, q: 0 }, b: { p: 0, n: 0, b: 0, r: 0, q: 0 } };
+  for (const ch of fen.split(' ')[0]) {
+    const t = ch.toLowerCase();
+    if (t in c.w) c[ch === t ? 'b' : 'w'][t]++;
+  }
+  return c;
+}
+const matValue = c => c.p + 3 * c.n + 3 * c.b + 5 * c.r + 9 * c.q;
+const balance = (fen, side) => {
+  const c = countMaterial(fen);
+  return matValue(c[side]) - matValue(c[side === 'w' ? 'b' : 'w']);
+};
+
+// Joga a linha do motor até a posição "acalmar" (sem capturas nem xeque pendentes).
+function playLine(fen, pv, minPlies = 3, maxPlies = 10) {
+  const g = new Chess(fen);
+  for (let k = 0; k < pv.length && k < maxPlies; k++) {
+    const uci = pv[k];
+    const isCapture = !!g.get(uci.slice(2, 4)) || (g.get(uci.slice(0, 2))?.type === 'p' && uci[0] !== uci[2]);
+    if (k >= minPlies && !isCapture && !g.inCheck()) break;
+    try { g.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] }); } catch { break; }
+  }
+  return g.fen();
+}
+
+function piecesText(counts, withArticle = true) {
+  const parts = [];
+  for (const t of ['q', 'r', 'b', 'n', 'p']) {
+    const n = counts[t] || 0;
+    if (n <= 0) continue;
+    const [sing, plur, gen] = PIECE_WORDS[t];
+    if (n === 1) parts.push(withArticle && t !== 'p' ? `${gen === 'f' ? 'a' : 'o'} ${sing}` : `${NUM[gen][1]} ${sing}`);
+    else parts.push(`${NUM[gen][n] || n} ${plur}`);
+  }
+  if (parts.length <= 1) return parts[0] || '';
+  return parts.slice(0, -1).join(', ') + ' e ' + parts[parts.length - 1];
+}
+
+function lostPieces(fenA, fenB, side) {
+  const a = countMaterial(fenA)[side], b = countMaterial(fenB)[side];
+  const out = {};
+  for (const t of Object.keys(a)) if (a[t] - b[t] > 0) out[t] = a[t] - b[t];
+  return out;
+}
+
+// Que tática a resposta do adversário usa? (garfo, ataque duplo, peça sem defesa)
+function tacticOf(fen, uci, victim) {
+  const g = new Chess(fen);
+  let mv;
+  try { mv = g.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] }); } catch { return null; }
+  if (mv.captured) {
+    const before = new Chess(fen);
+    if (!before.attackers(mv.to, victim).length) return { kind: 'hanging', piece: mv.captured, sq: mv.to };
+  }
+  const attackerVal = VAL[mv.promotion || mv.piece] || 0;
+  const targets = [];
+  for (const row of g.board()) for (const p of row) {
+    if (!p || p.color !== victim || !g.attackers(p.square, mv.color).includes(mv.to)) continue;
+    if (p.type === 'k') { targets.push(p); continue; }
+    if (VAL[p.type] >= 3 && (VAL[p.type] > attackerVal || !g.attackers(p.square, victim).length)) targets.push(p);
+  }
+  if (targets.length >= 2) {
+    const check = targets.some(t => t.type === 'k');
+    return { kind: mv.piece === 'n' ? 'garfo' : check ? 'duplo-xeque' : 'duplo' };
+  }
+  return null;
+}
+
+export function explainMove(game, i, pt) {
+  const m = game.moves[i], P = game.positions[i], Q = game.positions[i + 1];
+  if (!m || !m.cls || !P.eval || !Q.eval) return null;
+  const side = m.color, opp = side === 'w' ? 'b' : 'w';
+  const quem = side === 'w' ? 'as brancas' : 'as pretas';
+  const mateFor = ev => (ev && ev.mate != null ? (ev.mate > 0 ? 'w' : 'b') : null);
+  const good = ['brilhante', 'otima', 'melhor', 'excelente', 'boa', 'forcado'].includes(m.cls);
+  const reply = Q.pv && Q.pv.length ? pvToSan(Q.fen, Q.pv, pt, 1) : '';
+  const out = [];
+
+  if (Q.eval.result) return null;   // xeque-mate ou empate: o comentário já diz
+
+  // 1) Mates
+  if (mateFor(Q.eval) === opp) {
+    const n = Math.abs(Q.eval.mate);
+    return `Permite mate em ${n}: <span class="pv">${pvToSan(Q.fen, Q.pv, pt, n * 2 - 1)}</span>.`;
+  }
+  if (mateFor(Q.eval) === side && good) return `Força mate em ${Math.abs(Q.eval.mate)}.`;
+  if (mateFor(P.eval) === side && mateFor(Q.eval) !== side) {
+    const n = Math.abs(P.eval.mate);
+    out.push(`Havia mate em ${n}: <span class="pv">${pvToSan(P.fen, P.pv, pt, n * 2 - 1)}</span>.`);
+  }
+
+  // 2) Material
+  const b0 = balance(P.fen, side);
+  const endPlayed = Q.pv && Q.pv.length ? playLine(Q.fen, Q.pv) : Q.fen;
+  const b1 = balance(endPlayed, side);
+  const endBest = P.pv && P.pv.length ? playLine(P.fen, P.pv) : P.fen;
+  const bBest = balance(endBest, side);
+
+  if (good) {
+    if (b1 - b0 >= 2) {
+      const won = piecesText(lostPieces(P.fen, endPlayed, opp));
+      if (won) out.push(`Ganha ${won}.`);
+    }
+    return out.join(' ') || null;
+  }
+
+  if (b0 - b1 >= 2 && bBest - b1 >= 2) {
+    const lost = lostPieces(P.fen, endPlayed, side);
+    const took = lostPieces(P.fen, endPlayed, opp);
+    const lostTxt = piecesText(lost);
+    const tookTxt = piecesText(took, false);
+    const what = tookTxt ? `entregam ${lostTxt} e recebem só ${tookTxt}` : `perdem ${lostTxt}`;
+    const t = Q.pv && Q.pv.length ? tacticOf(Q.fen, Q.pv[0], side) : null;
+    if (t && t.kind === 'hanging') {
+      const w = PIECE_WORDS[t.piece];
+      out.push(`${w[2] === 'f' ? 'A' : 'O'} ${w[0]} em ${t.sq} fica sem defesa: depois de <b>${reply}</b>, ${quem} ${what}.`);
+    } else if (t) {
+      const nome = { garfo: 'um garfo de cavalo', duplo: 'um ataque duplo', 'duplo-xeque': 'um ataque duplo com xeque' }[t.kind];
+      out.push(`<b>${reply}</b> é ${nome}: ${quem} ${what}.`);
+    } else if (lostTxt) {
+      out.push(`Depois de <b>${reply}</b>, ${quem} ${what}.`);
+    }
+  }
+
+  if (bBest - b0 >= 2 && bBest - b1 >= 2 && m.bestSan) {
+    const won = piecesText(lostPieces(P.fen, endBest, opp));
+    if (won) out.push(`<b>${fmtSan(m.bestSan, pt)}</b> ganhava ${won}.`);
+  }
+
+  // 3) Rei e roque
+  if (!out.length && m.piece === 'k' && !/O-O/.test(m.san)) {
+    const rights = P.fen.split(' ')[2];
+    if ((side === 'w' && /[KQ]/.test(rights)) || (side === 'b' && /[kq]/.test(rights))) {
+      out.push('Mover o rei agora tira o direito de rocar e deixa ele mais exposto.');
+    }
+  }
+
+  // 4) Sem material nem mate: mostra a resposta e a queda na avaliação
+  if (!out.length && reply && m.loss >= 5) {
+    out.push(`A melhor resposta ${side === 'w' ? 'das pretas' : 'das brancas'} é <b>${reply}</b>, e a avaliação vai de ${fmtEval(P.eval)} para ${fmtEval(Q.eval)}.`);
+  }
+  return out.join(' ') || null;
+}
+
+// Precisão da partida, mesma fórmula publicada pelo Lichess:
+// média ponderada pela "volatilidade" da partida + média harmônica (que pune muito as capivaradas).
+function lichessMoveAcc(before, after) {
+  if (after >= before) return 100;
+  const raw = 103.1668100711649 * Math.exp(-0.04354415386753951 * (before - after)) - 3.166924740191411;
+  return Math.min(100, Math.max(0, raw + 1));
+}
+
+function stdDev(xs) {
+  const mean = xs.reduce((a, b) => a + b, 0) / xs.length;
+  return Math.sqrt(xs.reduce((a, x) => a + (x - mean) ** 2, 0) / xs.length);
+}
+
 export function playerAccuracy(game, color) {
-  const ms = game.moves.filter(m => m.color === color && m.cls);
-  if (!ms.length) return null;
-  return ms.reduce((s, m) => s + m.acc, 0) / ms.length;
+  // só as posições já avaliadas (durante a análise, vai crescendo)
+  const vals = [];
+  for (const p of game.positions) { if (!p.eval) break; vals.push(winPct(p.eval)); }
+  const moves = vals.length - 1;
+  if (moves < 1) return null;
+
+  const ws = Math.min(8, Math.max(2, Math.floor(moves / 10)));
+  const windows = [];
+  for (let i = 0; i < Math.min(ws, vals.length) - 2; i++) windows.push(vals.slice(0, ws));
+  for (let i = 0; i + ws <= vals.length; i++) windows.push(vals.slice(i, i + ws));
+  if (vals.length < ws) windows.push(vals.slice());
+  const weights = windows.map(w => Math.min(12, Math.max(0.5, stdDev(w))));
+
+  let wSum = 0, wAcc = 0, inv = 0, n = 0;
+  for (let i = 0; i < moves; i++) {
+    if (game.moves[i].color !== color) continue;
+    const before = color === 'w' ? vals[i] : 100 - vals[i];
+    const after = color === 'w' ? vals[i + 1] : 100 - vals[i + 1];
+    const acc = lichessMoveAcc(before, after);
+    const w = weights[i] ?? 0.5;
+    wSum += w; wAcc += acc * w;
+    inv += 1 / Math.max(1, acc);
+    n++;
+  }
+  if (!n) return null;
+  return (wAcc / wSum + n / inv) / 2;
 }
 
 /* ------------------------------------------------------------------ */
 /* Cache das análises no navegador                                     */
 /* ------------------------------------------------------------------ */
-const CACHE_PREFIX = 'xa1:';
-const CACHE_DEPTHS = [22, 18, 14, 10];
+const CACHE_PREFIX = 'xa2:';   // xa2 = Stockfish 19 (as análises do 17.1 são descartadas)
+try {
+  Object.keys(localStorage).filter(k => k.startsWith('xa1:')).forEach(k => localStorage.removeItem(k));
+} catch { /* sem localStorage */ }
 
 function gameKey(game) {
   const s = (game.startFen || '') + '|' + game.moves.map(m => m.lan).join(' ');
@@ -345,18 +555,27 @@ function gameKey(game) {
   return CACHE_PREFIX + h.toString(36) + s.length.toString(36);
 }
 
-function loadCache(game, minDepth) {
+function setLines(P, lines) {
+  P.lines = lines;
+  P.eval = lines[0] ? lines[0].ev : P.eval;
+  P.second = lines[1] ? lines[1].ev : null;
+  P.pv = lines[0] ? lines[0].pv : [];
+}
+
+function loadCache(game, minRank) {
   const key = gameKey(game);
-  for (const d of CACHE_DEPTHS) {
-    if (d < minDepth) continue;
-    const raw = localStorage.getItem(key + ':' + d);
+  const ranks = Object.values(LEVELS).map(l => l.rank).filter(r => r >= minRank).sort((a, b) => b - a);
+  for (const r of ranks) {
+    const raw = localStorage.getItem(key + ':' + r);
     if (!raw) continue;
     try {
       const data = JSON.parse(raw);
       if (data.p.length !== game.positions.length) continue;
-      data.p.forEach(([ev, best, second, pv], i) => {
+      data.p.forEach(([ev, best, lines], i) => {
         const P = game.positions[i];
-        P.eval = ev; P.best = best; P.second = second; P.pv = pv ? pv.split(' ') : [];
+        P.eval = ev; P.best = best;
+        setLines(P, (lines || []).map(([lev, pv, depth]) => ({ ev: lev, pv: pv ? pv.split(' ') : [], depth })));
+        if (!P.lines.length) { P.second = null; P.pv = []; }
       });
       for (let i = 0; i < game.moves.length; i++) classify(game, i);
       return true;
@@ -365,11 +584,12 @@ function loadCache(game, minDepth) {
   return false;
 }
 
-function saveCache(game, depth) {
+function saveCache(game, rank) {
   const data = JSON.stringify({
-    p: game.positions.map(P => [P.eval, P.best || null, P.second || null, (P.pv || []).slice(0, 8).join(' ')]),
+    p: game.positions.map(P => [P.eval, P.best || null,
+      (P.lines || []).map(l => [l.ev, l.pv.slice(0, 10).join(' '), l.depth])]),
   });
-  const key = gameKey(game) + ':' + depth;
+  const key = gameKey(game) + ':' + rank;
   try { localStorage.setItem(key, data); }
   catch {
     // sem espaço: apaga metade das análises antigas e tenta de novo
@@ -383,9 +603,10 @@ function saveCache(game, depth) {
 /* Analisar uma partida inteira                                        */
 /* ------------------------------------------------------------------ */
 // Retorna true se terminou, false se foi interrompida por outra análise.
-export async function analyzeGame(game, depth, { token, onStep = () => {} } = {}) {
+export async function analyzeGame(game, levelKey, { token, onStep = () => {} } = {}) {
+  const level = LEVELS[levelKey] || LEVELS.rapida;
   const N = game.positions.length;
-  if (loadCache(game, depth)) { onStep(N, N, true); return true; }
+  if (loadCache(game, level.rank)) { onStep(N, N, true); return true; }
 
   const eng = getEngine();
   try { await eng.ready; }
@@ -396,20 +617,20 @@ export async function analyzeGame(game, depth, { token, onStep = () => {} } = {}
     const P = game.positions[i];
     if (P.result) {
       P.eval = { result: P.result };
-      P.best = null; P.second = null; P.pv = [];
+      P.best = null; P.second = null; P.pv = []; P.lines = [];
     } else {
-      const r = await eng.analyze(P.fen, depth);
+      const r = await eng.analyze(P.fen, level.go);
       if (!jobs.alive(token)) return false;
-      const l1 = r.lines[1], l2 = r.lines[2];
-      P.eval = l1 ? toWhite(l1, P.stm) : { cp: 0 };
-      P.second = l2 ? toWhite(l2, P.stm) : null;
-      P.best = r.best && r.best !== '(none)' ? r.best : null;
-      P.pv = l1 ? l1.pv : [];
+      const lines = Object.keys(r.lines).sort((a, b) => a - b)
+        .map(k => ({ ev: toWhite(r.lines[k], P.stm), pv: r.lines[k].pv, depth: r.lines[k].depth }));
+      P.eval = { cp: 0 };
+      setLines(P, lines);
+      P.best = r.best && r.best !== '(none)' ? r.best : (lines[0] ? lines[0].pv[0] : null);
     }
     if (i > 0) classify(game, i - 1);
     onStep(i + 1, N, false);
   }
-  saveCache(game, depth);
+  saveCache(game, level.rank);
   return true;
 }
 
