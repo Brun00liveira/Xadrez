@@ -8,3 +8,6 @@ servidor/config.json
 engine/nativo/
 
 node_modules/
+
+# configuração local do Claude Code
+.claude/settings.local.json
