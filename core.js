@@ -3,13 +3,17 @@ import { Chess } from './lib/chess.js';
 export { Chess };
 
 // Stockfish 19 Lite. Com a página isolada (sw.js), usa a versão com várias threads.
-const MULTI = typeof SharedArrayBuffer !== 'undefined' && self.crossOriginIsolated === true;
+// Este arquivo roda no navegador e também no Node (worker/analisar.js).
+const IN_BROWSER = typeof window !== 'undefined';
+const MULTI = typeof SharedArrayBuffer !== 'undefined' && typeof self !== 'undefined' && self.crossOriginIsolated === true;
 const ENGINE_PATH = MULTI ? 'engine/stockfish-19-lite.js' : 'engine/stockfish-19-lite-single.js';
+const CORES = (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 2;
 export const ENGINE = {
   name: 'Stockfish 19 Lite',
-  threads: MULTI ? Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1)) : 1,
+  threads: MULTI ? Math.max(1, Math.min(4, CORES - 1)) : 1,
   lines: 3,
 };
+const LS = typeof localStorage !== 'undefined' ? localStorage : null;
 
 // Quanto o motor pensa em cada posição (o que chegar primeiro: profundidade ou tempo).
 export const LEVELS = {
@@ -57,17 +61,27 @@ export const fmtSan = (san, pt) => (pt ? san.replace(/[NQRK]/g, c => EN_TO_PT[c]
 /* ------------------------------------------------------------------ */
 /* Motor (Stockfish em Web Worker) — um só, compartilhado              */
 /* ------------------------------------------------------------------ */
+// "Transporte" = como falar com o motor: Web Worker no navegador, processo filho no Node.
+function workerTransport(path) {
+  const w = new Worker(path);
+  return {
+    post: cmd => w.postMessage(cmd),
+    onLine: cb => { w.onmessage = e => cb(String(e.data)); },
+    onError: cb => { w.onerror = e => cb(new Error(e.message || 'não foi possível carregar o motor')); },
+    close: () => w.terminate(),
+  };
+}
+
 class Engine {
-  constructor(path) {
+  constructor(transport) {
     this.handlers = new Set();
     this.queue = Promise.resolve();
-    this.worker = new Worker(path);
+    this.t = transport;
     this.ready = new Promise((resolve, reject) => {
-      this.worker.onerror = e => reject(new Error(e.message || 'não foi possível carregar o motor'));
-      this.worker.onmessage = e => {
-        const line = String(e.data);
+      transport.onError(reject);
+      transport.onLine(line => {
         for (const h of [...this.handlers]) h(line);
-      };
+      });
       this.waitFor(l => l.startsWith('uciok'))
         .then(() => {
           if (ENGINE.threads > 1) this.send(`setoption name Threads value ${ENGINE.threads}`);
@@ -81,7 +95,7 @@ class Engine {
     });
   }
 
-  send(cmd) { this.worker.postMessage(cmd); }
+  send(cmd) { this.t.post(cmd); }
 
   waitFor(pred) {
     return new Promise(res => {
@@ -125,9 +139,16 @@ class Engine {
 }
 
 let engine = null;
+let transportFactory = () => workerTransport(ENGINE_PATH);
 function getEngine() {
-  if (!engine) engine = new Engine(ENGINE_PATH);
+  if (!engine) engine = new Engine(transportFactory());
   return engine;
+}
+// O worker do Node troca o transporte por um processo filho.
+export function useEngineTransport(factory) { transportFactory = factory; engine = null; }
+export function closeEngine() {
+  if (engine && engine.t.close) engine.t.close();
+  engine = null;
 }
 
 // Só uma análise usa o motor por vez: pedir um novo "token" interrompe a anterior.
@@ -431,15 +452,16 @@ export function explainMove(game, i, pt) {
   const good = ['brilhante', 'otima', 'melhor', 'excelente', 'boa', 'forcado'].includes(m.cls);
   const reply = Q.pv && Q.pv.length ? pvToSan(Q.fen, Q.pv, pt, 1) : '';
   const out = [];
+  let threat = false;   // true = vale mostrar a seta vermelha com a resposta do adversário
 
   if (Q.eval.result) return null;   // xeque-mate ou empate: o comentário já diz
 
   // 1) Mates
   if (mateFor(Q.eval) === opp) {
     const n = Math.abs(Q.eval.mate);
-    return `Permite mate em ${n}: <span class="pv">${pvToSan(Q.fen, Q.pv, pt, n * 2 - 1)}</span>.`;
+    return { text: `Permite mate em ${n}: <span class="pv">${pvToSan(Q.fen, Q.pv, pt, n * 2 - 1)}</span>.`, threat: true };
   }
-  if (mateFor(Q.eval) === side && good) return `Força mate em ${Math.abs(Q.eval.mate)}.`;
+  if (mateFor(Q.eval) === side && good) return { text: `Força mate em ${Math.abs(Q.eval.mate)}.`, threat: false };
   if (mateFor(P.eval) === side && mateFor(Q.eval) !== side) {
     const n = Math.abs(P.eval.mate);
     out.push(`Havia mate em ${n}: <span class="pv">${pvToSan(P.fen, P.pv, pt, n * 2 - 1)}</span>.`);
@@ -457,10 +479,11 @@ export function explainMove(game, i, pt) {
       const won = piecesText(lostPieces(P.fen, endPlayed, opp));
       if (won) out.push(`Ganha ${won}.`);
     }
-    return out.join(' ') || null;
+    return out.length ? { text: out.join(' '), threat: false } : null;
   }
 
   if (b0 - b1 >= 2 && bBest - b1 >= 2) {
+    threat = true;
     const lost = lostPieces(P.fen, endPlayed, side);
     const took = lostPieces(P.fen, endPlayed, opp);
     const lostTxt = piecesText(lost);
@@ -491,11 +514,21 @@ export function explainMove(game, i, pt) {
     }
   }
 
-  // 4) Sem material nem mate: mostra a resposta e a queda na avaliação
-  if (!out.length && reply && m.loss >= 5) {
-    out.push(`A melhor resposta ${side === 'w' ? 'das pretas' : 'das brancas'} é <b>${reply}</b>, e a avaliação vai de ${fmtEval(P.eval)} para ${fmtEval(Q.eval)}.`);
+  // 4) Sem material nem mate: fala do próprio lance (o melhor lance já aparece na linha de baixo)
+  if (!out.length && m.loss >= 5) {
+    // a avaliação é sempre do ponto de vista das brancas: lance ruim das pretas faz o número subir
+    const drop = side === 'w'
+      ? `a avaliação cai de ${fmtEval(P.eval)} para ${fmtEval(Q.eval)}`
+      : `a avaliação sobe de ${fmtEval(P.eval)} para ${fmtEval(Q.eval)}, a favor das brancas`;
+    if (m.cls === 'perdida') out.push(`O adversário tinha acabado de errar, mas este lance deixa a chance passar: ${drop}.`);
+    else out.push(`Este lance piora a posição: ${drop}.`);
+    // a resposta do adversário só entra se for forçante (xeque ou captura)
+    if (reply && /[+#x]/.test(reply)) {
+      out.push(`Agora ${side === 'w' ? 'as pretas' : 'as brancas'} têm <b>${reply}</b>.`);
+      threat = true;
+    }
   }
-  return out.join(' ') || null;
+  return out.length ? { text: out.join(' '), threat } : null;
 }
 
 // Precisão da partida, mesma fórmula publicada pelo Lichess:
@@ -541,18 +574,19 @@ export function playerAccuracy(game, color) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Cache das análises no navegador                                     */
+/* Guardar análises: cache do navegador e arquivos JSON do servidor     */
 /* ------------------------------------------------------------------ */
 const CACHE_PREFIX = 'xa2:';   // xa2 = Stockfish 19 (as análises do 17.1 são descartadas)
-try {
-  Object.keys(localStorage).filter(k => k.startsWith('xa1:')).forEach(k => localStorage.removeItem(k));
-} catch { /* sem localStorage */ }
+if (LS) {
+  try { Object.keys(LS).filter(k => k.startsWith('xa1:')).forEach(k => LS.removeItem(k)); } catch { /* ignora */ }
+}
 
-function gameKey(game) {
+// Identidade de uma partida: a mesma no navegador e no worker (nome do arquivo em data/partidas/).
+export function gameHash(game) {
   const s = (game.startFen || '') + '|' + game.moves.map(m => m.lan).join(' ');
   let h = 5381;
   for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
-  return CACHE_PREFIX + h.toString(36) + s.length.toString(36);
+  return h.toString(36) + s.length.toString(36);
 }
 
 function setLines(P, lines) {
@@ -562,51 +596,92 @@ function setLines(P, lines) {
   P.pv = lines[0] ? lines[0].pv : [];
 }
 
+// Formato salvo (localStorage e data/partidas/*.json): p = [[avaliação, melhor lance, linhas], ...]
+export function serializeAnalysis(game) {
+  return {
+    p: game.positions.map(P => [P.eval, P.best || null,
+      (P.lines || []).map(l => [l.ev, l.pv.slice(0, 10).join(' '), l.depth])]),
+  };
+}
+
+export function applyAnalysis(game, data) {
+  if (!data || !data.p || data.p.length !== game.positions.length) return false;
+  data.p.forEach(([ev, best, lines], i) => {
+    const P = game.positions[i];
+    P.eval = ev; P.best = best;
+    setLines(P, (lines || []).map(([lev, pv, depth]) => ({ ev: lev, pv: pv ? pv.split(' ') : [], depth })));
+    if (!P.lines.length) { P.second = null; P.pv = []; }
+  });
+  for (let i = 0; i < game.moves.length; i++) classify(game, i);
+  return true;
+}
+
 function loadCache(game, minRank) {
-  const key = gameKey(game);
+  if (!LS) return false;
+  const key = CACHE_PREFIX + gameHash(game);
   const ranks = Object.values(LEVELS).map(l => l.rank).filter(r => r >= minRank).sort((a, b) => b - a);
   for (const r of ranks) {
-    const raw = localStorage.getItem(key + ':' + r);
+    const raw = LS.getItem(key + ':' + r);
     if (!raw) continue;
-    try {
-      const data = JSON.parse(raw);
-      if (data.p.length !== game.positions.length) continue;
-      data.p.forEach(([ev, best, lines], i) => {
-        const P = game.positions[i];
-        P.eval = ev; P.best = best;
-        setLines(P, (lines || []).map(([lev, pv, depth]) => ({ ev: lev, pv: pv ? pv.split(' ') : [], depth })));
-        if (!P.lines.length) { P.second = null; P.pv = []; }
-      });
-      for (let i = 0; i < game.moves.length; i++) classify(game, i);
-      return true;
-    } catch { /* cache corrompido: ignora */ }
+    try { if (applyAnalysis(game, JSON.parse(raw))) return true; } catch { /* cache corrompido: ignora */ }
   }
   return false;
 }
 
 function saveCache(game, rank) {
-  const data = JSON.stringify({
-    p: game.positions.map(P => [P.eval, P.best || null,
-      (P.lines || []).map(l => [l.ev, l.pv.slice(0, 10).join(' '), l.depth])]),
-  });
-  const key = gameKey(game) + ':' + rank;
-  try { localStorage.setItem(key, data); }
+  if (!LS) return;
+  const data = JSON.stringify(serializeAnalysis(game));
+  const key = CACHE_PREFIX + gameHash(game) + ':' + rank;
+  try { LS.setItem(key, data); }
   catch {
     // sem espaço: apaga metade das análises antigas e tenta de novo
-    const keys = Object.keys(localStorage).filter(k => k.startsWith(CACHE_PREFIX));
-    keys.slice(0, Math.ceil(keys.length / 2)).forEach(k => localStorage.removeItem(k));
-    try { localStorage.setItem(key, data); } catch { /* desiste */ }
+    const keys = Object.keys(LS).filter(k => k.startsWith(CACHE_PREFIX));
+    keys.slice(0, Math.ceil(keys.length / 2)).forEach(k => LS.removeItem(k));
+    try { LS.setItem(key, data); } catch { /* desiste */ }
   }
+}
+
+// Análises feitas pelo worker (cron): data/index.json lista o que existe em data/partidas/.
+let serverIndex = new Map();   // hash -> entrada do índice
+export async function loadServerIndex() {
+  if (!IN_BROWSER) return [];
+  try {
+    const r = await fetch('data/index.json', { cache: 'no-cache' });
+    if (!r.ok) return [];
+    const idx = await r.json();
+    const list = idx.partidas || [];
+    serverIndex = new Map(list.map(e => [e.hash, e]));
+    return list;
+  } catch { return []; }
+}
+
+export async function fetchServerGame(hash) {
+  const r = await fetch(`data/partidas/${hash}.json`, { cache: 'no-cache' });
+  if (!r.ok) throw new Error('Análise não encontrada no servidor.');
+  return r.json();
+}
+
+async function loadServer(game, minRank) {
+  const entry = serverIndex.get(gameHash(game));
+  if (!entry || (entry.rank ?? -1) < minRank) return false;
+  try { return applyAnalysis(game, await fetchServerGame(entry.hash)); }
+  catch { return false; }
 }
 
 /* ------------------------------------------------------------------ */
 /* Analisar uma partida inteira                                        */
 /* ------------------------------------------------------------------ */
 // Retorna true se terminou, false se foi interrompida por outra análise.
-export async function analyzeGame(game, levelKey, { token, onStep = () => {} } = {}) {
+// Ordem: cache do navegador → JSON do worker → motor.
+export async function analyzeGame(game, levelKey, { token, onStep = () => {}, useSaved = true } = {}) {
   const level = LEVELS[levelKey] || LEVELS.rapida;
   const N = game.positions.length;
-  if (loadCache(game, level.rank)) { onStep(N, N, true); return true; }
+  if (useSaved && loadCache(game, level.rank)) { onStep(N, N, true); return true; }
+  if (useSaved && IN_BROWSER && await loadServer(game, level.rank)) {
+    saveCache(game, serverIndex.get(gameHash(game)).rank);
+    onStep(N, N, true);
+    return true;
+  }
 
   const eng = getEngine();
   try { await eng.ready; }
@@ -630,7 +705,7 @@ export async function analyzeGame(game, levelKey, { token, onStep = () => {} } =
     if (i > 0) classify(game, i - 1);
     onStep(i + 1, N, false);
   }
-  saveCache(game, level.rank);
+  if (useSaved) saveCache(game, level.rank);
   return true;
 }
 

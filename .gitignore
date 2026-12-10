@@ -1,0 +1,7 @@
+# análises geradas pelo worker (cron)
+data/
+
+# configuração local (tem o seu usuário do Chess.com); o modelo é worker/config.exemplo.json
+worker/config.json
+
+node_modules/

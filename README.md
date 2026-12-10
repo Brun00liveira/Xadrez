@@ -27,6 +27,24 @@ php -S localhost:8765
 
 Depois abra http://localhost:8765/.
 
+## Análise automática (cron)
+
+O worker busca suas partidas novas no Chess.com, analisa com o Stockfish e salva em JSON.
+Quando você abre a página, a partida já está pronta, e um aviso aparece quando uma nova
+partida termina de ser analisada.
+
+1. Copie `worker/config.exemplo.json` para `worker/config.json` e coloque seu usuário.
+2. Teste uma vez: `node worker/analisar.js --max 1`
+3. Agende para rodar a cada minuto (Windows): `worker\agendar.cmd`. Para parar: `worker\desagendar.cmd`.
+
+Em `config.json`: `nivel` é a força do motor (`rapida`, `normal`, `forte`, `maxima`) e
+`diasParaTras` diz até quantos dias atrás procurar partidas. Se uma execução ainda estiver
+rodando, a seguinte sai na hora (arquivo `data/.lock`). O que cada execução fez fica em
+`data/worker.log`.
+
+Arquivos gerados (fora do git): `data/index.json` (lista das partidas analisadas) e
+`data/partidas/<hash>.json` (análise completa de cada uma).
+
 ## Arquivos
 
 | Arquivo | O que faz |
@@ -37,6 +55,7 @@ Depois abra http://localhost:8765/.
 | `stats.js` | Tela de estatísticas |
 | `engine/` | Stockfish 19 Lite (WebAssembly), com e sem várias threads |
 | `sw.js`, `coi.js` | Liberam várias threads para o motor (cross-origin isolation) |
+| `worker/` | Análise automática: `analisar.js`, configuração e scripts do agendador |
 | `lib/chess.js` | Regras do xadrez (chess.js) |
 | `pieces/` | Peças "cburnett" |
 

@@ -306,6 +306,24 @@ select {
 .cc-link svg { width: 15px; height: 15px; fill: currentColor; }
 .cc-link:hover { color: var(--text); background: var(--card-3); }
 .cc-more { width: 100%; margin-top: 8px; }
+.cc-auto { color: #9fd47a; font-weight: 700; }
+
+/* aviso de partida analisada automaticamente */
+#toast {
+  position: fixed; right: 20px; bottom: 20px; z-index: 60; width: 320px; max-width: calc(100vw - 40px);
+  padding: 14px; border-radius: 14px; background: #262a30; border: 1px solid rgba(255,255,255,.1);
+  box-shadow: 0 18px 50px rgba(0,0,0,.55);
+  opacity: 0; transform: translateY(16px); pointer-events: none;
+  transition: opacity .25s var(--ease), transform .3s var(--ease);
+}
+#toast.show { opacity: 1; transform: none; pointer-events: auto; }
+.toast-head { display: flex; align-items: center; gap: 10px; }
+.toast-head .cc-res { width: 30px; height: 30px; flex-shrink: 0; }
+.toast-head > div { flex: 1; min-width: 0; }
+.toast-x { border: 0; background: none; color: var(--muted); font-size: 22px; line-height: 1; cursor: pointer; padding: 0 4px; align-self: flex-start; }
+.toast-x:hover { color: var(--text); }
+.toast-body { margin: 10px 0 12px; font-size: 14px; color: #d2d5d8; }
+.toast-open { width: 100%; }
 
 /* comentário do lance */
 .comment {

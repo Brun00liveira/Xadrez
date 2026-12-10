@@ -1,6 +1,7 @@
 import {
   Chess, CATS, ORDER, pieceImg, badge, esc, fmtSan, parseGame, winPct, fmtEval, pvToSan,
   playerAccuracy, analyzeGame, jobs, ccFetch, ccArchivesUrl, ccSide, ccOutcome, CC_TIME, ENGINE, explainMove,
+  loadServerIndex, fetchServerGame,
 } from './core.js';
 import { initStats, showStats } from './stats.js';
 
@@ -152,7 +153,8 @@ function renderBoard(animate) {
   const showArrow = last && last.cls && last.bestSan && !['melhor', 'otima', 'brilhante', 'forcado'].includes(last.cls);
   const best = showArrow ? game.positions[state.cur - 1].best : null;
   const isBad = last && ['imprecisao', 'erro', 'perdida', 'capivarada'].includes(last.cls);
-  const threat = isBad && !game.positions[state.cur].result ? game.positions[state.cur].best : null;
+  const why = isBad ? explainMove(game, state.cur - 1, state.pt) : null;
+  const threat = why && why.threat && !game.positions[state.cur].result ? game.positions[state.cur].best : null;
   const aKey = best || threat ? `${state.cur}|${best}|${threat}|${state.flipped}` : '';
   if (aKey !== ui.arrowKey) {
     ui.arrowKey = aKey;
@@ -313,7 +315,7 @@ function renderComment() {
       + `</div>`;
   }
   setHTML(box, wrap(`<div class="head">${badge(m.cls)} ${label} <span class="cat-name">${CATS[m.cls].label}</span> ${evHtml}</div>
-    <div class="text">${why || TEXT[m.cls] + extra}</div>${best}`));
+    <div class="text">${why ? why.text : TEXT[m.cls] + extra}</div>${best}`));
 }
 
 /* ------------------------------------------------------------------ */
@@ -610,18 +612,73 @@ function ccAppend() {
     const res = ccOutcome(g, cc.user);
     const resTitle = { V: 'Vitória', D: 'Derrota', E: 'Empate' }[res];
     const date = new Date(g.end_time * 1000).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' });
-    return `<div class="cc-game" data-i="${i}" style="--i:${Math.min(k, 20)}">
+    return `<div class="cc-game" data-i="${i}" data-url="${esc(g.url)}" style="--i:${Math.min(k, 20)}">
       <span class="cc-res ${res}" title="${resTitle}">${res}</span>
       <div style="min-width:0">
         <div class="cc-opp"><img src="${pieceImg(me, 'k')}" alt="" title="Você jogou de ${me === 'w' ? 'brancas' : 'pretas'}">
           <span class="name">${esc(opp.username)}</span><span class="rating">${opp.rating}</span></div>
-        <div class="cc-sub">${CC_TIME[g.time_class] || g.time_class} · ${date}${g.rated ? '' : ' · casual'}</div>
+        <div class="cc-sub">${CC_TIME[g.time_class] || g.time_class} · ${date}${g.rated ? '' : ' · casual'}<span class="cc-auto-slot"></span></div>
       </div>
       <a class="cc-link" href="${esc(g.url)}" target="_blank" rel="noopener" title="Abrir no Chess.com">${LINK_ICON}</a>
     </div>`;
   }).join('');
   $('#ccList').insertAdjacentHTML('beforeend', html);
   cc.shown = cc.games.length;
+  markCcList();
+}
+
+/* ------------------------------------------------------------------ */
+/* Análises automáticas (worker/cron): marca na lista e avisa as novas */
+/* ------------------------------------------------------------------ */
+let serverByUrl = new Map();
+let seenHashes = null;
+const pageOpenedAt = Date.now() / 1000;
+
+function markCcList() {
+  document.querySelectorAll('.cc-game[data-url]').forEach(el => {
+    const e = serverByUrl.get(el.dataset.url);
+    const slot = el.querySelector('.cc-auto-slot');
+    const html = e ? ` · <span class="cc-auto" title="Já analisada automaticamente">✓ ${e.precisao ?? ''}${e.precisao != null ? '%' : 'pronta'}</span>` : '';
+    if (slot && slot.innerHTML !== html) slot.innerHTML = html;
+  });
+}
+
+async function refreshServer() {
+  const list = await loadServerIndex();
+  serverByUrl = new Map(list.map(e => [e.url, e]));
+  markCcList();
+  if (seenHashes) {
+    const me = (localStorage.getItem('ccUser') || '').toLowerCase();
+    // só avisa de partidas que terminaram há pouco (não da fila antiga que o worker está pondo em dia)
+    const fresh = list.filter(e => !seenHashes.has(e.hash) && (!me || e.usuario === me) && e.fim > pageOpenedAt - 3600);
+    if (fresh.length) showToast(fresh[0], fresh.length);
+  }
+  seenHashes = new Set(list.map(e => e.hash));
+}
+
+function showToast(e, count) {
+  let t = $('#toast');
+  if (!t) {
+    t = document.createElement('div');
+    t.id = 'toast';
+    document.body.appendChild(t);
+  }
+  const res = { V: 'Vitória', E: 'Empate', D: 'Derrota' }[e.resultado] || '';
+  const bad = (e.contagem?.capivarada || 0) + (e.contagem?.erro || 0);
+  t.innerHTML = `<div class="toast-head"><span class="cc-res ${e.resultado}">${e.resultado}</span>
+      <div><b>Partida analisada</b><div class="muted small">${res} contra ${esc(e.adversario)} · ${CC_TIME[e.ritmo] || e.ritmo}</div></div>
+      <button class="toast-x" title="Fechar">×</button></div>
+    <div class="toast-body">Precisão <b>${e.precisao ?? '–'}%</b> · ${bad} erro(s) grave(s)${count > 1 ? ` · +${count - 1} outra(s)` : ''}</div>
+    <button class="btn primary toast-open">Ver análise</button>`;
+  t.classList.add('show');
+  t.querySelector('.toast-x').onclick = () => t.classList.remove('show');
+  t.querySelector('.toast-open').onclick = async () => {
+    t.classList.remove('show');
+    try {
+      const data = await fetchServerGame(e.hash);
+      openGame(data.pgn, 0, e.cor === 'b');
+    } catch (err) { setStatus(err.message, 0, 'error'); }
+  };
 }
 
 $('#ccForm').onsubmit = ccSearch;
@@ -673,6 +730,8 @@ if (savedUser) $('#ccUser').value = savedUser;
 if (location.protocol === 'file:') $('#fileWarn').hidden = false;
 
 initStats({ openGame, topProgress, accColor, notationPt: () => state.pt });
+refreshServer();
+setInterval(refreshServer, 60000);
 buildMoves();
 render(false, false);
 requestAnimationFrame(moveInk);

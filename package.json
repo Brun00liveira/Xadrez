@@ -1,0 +1,10 @@
+{
+  "name": "xadrez",
+  "private": true,
+  "type": "module",
+  "description": "Analisador de partidas de xadrez com Stockfish",
+  "scripts": {
+    "analisar": "node worker/analisar.js",
+    "servidor": "php -S localhost:8765"
+  }
+}
