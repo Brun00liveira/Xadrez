@@ -8,6 +8,7 @@ import {
   pegarDaFila, falhaNaFila, devolverAFila, salvarAnalise, atualizarResumo, analisesComRegrasAntigas, cacheDePosicoes,
 } from './db.js';
 import { abrirMotor } from './motor.js';
+import { sincronizarPartida } from './puzzles.js';
 
 const TEMPO_MAX_PARTIDA_MS = 20 * 60 * 1000;
 
@@ -28,6 +29,7 @@ export function reclassificarAntigas(db, log = () => {}) {
       const game = parseGame(a.pgn);
       if (!applyAnalysis(game, JSON.parse(a.dados))) continue;
       atualizarResumo(db, a.partida_id, REGRAS_VERSAO, gameSummary(game), lancesDaPartida(game));
+      sincronizarPartida(db, a.partida_id);   // as classes podem ter mudado
     } catch (e) { log(`Não consegui reclassificar a partida ${a.partida_id}: ${e.message}`); }
   }
   if (antigas.length) log(`${antigas.length} análise(s) reclassificada(s) com as regras v${REGRAS_VERSAO}.`);
@@ -83,6 +85,8 @@ export class Analisadores {
           dados: serializeAnalysis(game), resumo: gameSummary(game), duracaoMs: Date.now() - t0,
           lances: lancesDaPartida(game),
         });
+        try { sincronizarPartida(this.db, job.partida_id); }
+        catch (e) { this.log(`Worker ${n}: puzzles de ${job.url || job.hash}: ${e.message}`); }
         this.aoTerminar({ job, game, segundos: Math.round((Date.now() - t0) / 1000), worker: n });
       } catch (e) {
         this.log(`Worker ${n}: falhou em ${job.url || job.hash}: ${e.message}`);

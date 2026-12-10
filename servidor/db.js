@@ -142,6 +142,45 @@ const MIGRACOES = [
     WHERE rowid IN (SELECT min(rowid) FROM usuario_contas GROUP BY usuario_id);
   CREATE UNIQUE INDEX usuario_contas_principal ON usuario_contas(usuario_id) WHERE principal = 1;
   `,
+  // 4: puzzles feitos com os erros do usuário e a revisão espaçada (Leitner) de cada um
+  `
+  CREATE TABLE puzzles (
+    id           INTEGER PRIMARY KEY,
+    usuario_id   INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+    partida_id   INTEGER NOT NULL REFERENCES partidas(id) ON DELETE CASCADE,
+    ply          INTEGER NOT NULL,                 -- o lance errado; a posição é a de antes dele
+    fen          TEXT NOT NULL,
+    solucao_uci  TEXT NOT NULL,                    -- melhor lance do motor
+    linha        TEXT,                             -- linha do motor em UCI, começando pela solução
+    classe       TEXT NOT NULL,                    -- erro | capivarada | perdida
+    tema         TEXT,                             -- mate | material | defesa | posicional
+    criado_em    INTEGER NOT NULL,                 -- unix
+    UNIQUE (usuario_id, partida_id, ply)
+  );
+  CREATE INDEX puzzles_partida ON puzzles(partida_id);
+
+  CREATE TABLE revisoes (
+    puzzle_id   INTEGER PRIMARY KEY REFERENCES puzzles(id) ON DELETE CASCADE,
+    usuario_id  INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+    caixa       INTEGER NOT NULL DEFAULT 1 CHECK (caixa BETWEEN 1 AND 5),
+    proxima_em  INTEGER NOT NULL,                  -- unix; vencido quando proxima_em <= agora
+    acertos     INTEGER NOT NULL DEFAULT 0,
+    erros       INTEGER NOT NULL DEFAULT 0,
+    ultima_em   INTEGER
+  );
+  CREATE INDEX revisoes_vencidas ON revisoes(usuario_id, proxima_em);
+
+  -- histórico de respostas (sequência de acertos)
+  CREATE TABLE puzzle_respostas (
+    id          INTEGER PRIMARY KEY,
+    usuario_id  INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+    puzzle_id   INTEGER NOT NULL REFERENCES puzzles(id) ON DELETE CASCADE,
+    uci         TEXT NOT NULL,
+    certo       INTEGER NOT NULL,
+    em          INTEGER NOT NULL
+  );
+  CREATE INDEX puzzle_respostas_usuario ON puzzle_respostas(usuario_id, id);
+  `,
 ];
 
 // ateVersao: só para testes de migração (abre o banco numa versão antiga).

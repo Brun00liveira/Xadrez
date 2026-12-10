@@ -16,6 +16,9 @@ import {
   hashSenha, conferirSenha, conferirSenhaFalsa, novoToken, hashToken, tokenDoPedido, validarCadastro,
   validarSenha, normalizarEmail, limparNome, Limitador, TOKEN_DIAS,
 } from './auth.js';
+import {
+  proximoPuzzle, responderPuzzle, resumoPuzzles, puzzlesParaHoje, sincronizarConta, ErroDePuzzle,
+} from './puzzles.js';
 
 const TIPOS = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -63,6 +66,8 @@ export function criarRoteador({
     loginIp: new Limitador({ max: 20, janelaMs: 15 * 60e3, ...limites.loginIp }),
     cadastroIp: new Limitador({ max: 5, janelaMs: 60 * 60e3, ...limites.cadastroIp }),
     senhaUsuario: new Limitador({ max: 5, janelaMs: 15 * 60e3, ...limites.senhaUsuario }),
+    // respostas de puzzle: ninguém descobre as soluções no chute
+    puzzleResposta: new Limitador({ max: 20, janelaMs: 60e3, ...limites.puzzleResposta }),
   };
 
   function json(res, status, dados, extra = {}) {
@@ -297,6 +302,7 @@ export function criarRoteador({
         if (e instanceof ErroDeDados && e.codigo === 'limite_contas') throw new ErroHttp(409, e.message);
         throw e;
       }
+      if (r.nova) await sincronizarConta(db, u.id, r.apelido);   // partidas já analisadas viram puzzles
       aoMudarContas();
       return json(res, r.nova ? 201 : 200, { apelido: r.apelido });
     }
@@ -304,6 +310,7 @@ export function criarRoteador({
     if (recurso === 'contas' && m === 'DELETE' && id && !acao) {
       const apelido = exigirApelido(id);
       if (!desligarConta(db, u.id, apelido)) throw new ErroHttp(404, 'Você não acompanha esta conta.');
+      await sincronizarConta(db, u.id, apelido);   // os puzzles das partidas dessa conta saem
       return json(res, 204);
     }
 
@@ -319,6 +326,29 @@ export function criarRoteador({
       const apelido = exigirApelido(id);
       if (!definirPrincipal(db, u.id, apelido)) throw new ErroHttp(404, 'Você não acompanha esta conta.');
       return json(res, 200, { principal: apelido });
+    }
+
+    // ---------- Puzzles (treino com os próprios erros) ----------
+    if (recurso === 'puzzles') {
+      if (m === 'GET' && id === 'proximo' && !acao) {
+        return json(res, 200, { puzzle: proximoPuzzle(db, u.id, agora()), hoje: puzzlesParaHoje(db, u.id, agora()) });
+      }
+      if (m === 'GET' && id === 'resumo' && !acao) return json(res, 200, resumoPuzzles(db, u.id, agora()));
+      if (m === 'POST' && id && acao === 'resposta') {
+        if (!/^\d{1,12}$/.test(id)) throw new ErroHttp(404, 'Puzzle não encontrado.');
+        checarLimite(lim.puzzleResposta, u.id);
+        lim.puzzleResposta.registrar(u.id);
+        const { uci } = await lerCorpo(req);
+        let r;
+        try { r = responderPuzzle(db, u.id, Number(id), uci, agora()); }
+        catch (e) {
+          if (e instanceof ErroDePuzzle) throw new ErroHttp(400, e.message);
+          throw e;
+        }
+        if (!r) throw new ErroHttp(404, 'Puzzle não encontrado.');
+        return json(res, 200, { ...r, hoje: puzzlesParaHoje(db, u.id, agora()) });
+      }
+      throw new ErroHttp(404, 'Rota não encontrada.');
     }
 
     // Página aberta: consulta agora todas as contas do usuário.

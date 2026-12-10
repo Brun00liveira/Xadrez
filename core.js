@@ -390,13 +390,13 @@ function countMaterial(fen) {
   return c;
 }
 const matValue = c => c.p + 3 * c.n + 3 * c.b + 5 * c.r + 9 * c.q;
-const balance = (fen, side) => {
+export const balance = (fen, side) => {
   const c = countMaterial(fen);
   return matValue(c[side]) - matValue(c[side === 'w' ? 'b' : 'w']);
 };
 
 // Joga a linha do motor até a posição "acalmar" (sem capturas nem xeque pendentes).
-function playLine(fen, pv, minPlies = 3, maxPlies = 10) {
+export function playLine(fen, pv, minPlies = 3, maxPlies = 10) {
   const g = new Chess(fen);
   for (let k = 0; k < pv.length && k < maxPlies; k++) {
     const uci = pv[k];

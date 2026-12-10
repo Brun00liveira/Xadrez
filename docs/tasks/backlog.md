@@ -10,7 +10,7 @@ para todas.
 
 | # | Tarefa | Skill | Situação |
 |---|---|---|---|
-| 1 | ⭐ Puzzles com os seus erros (revisão espaçada) | `xadrez-puzzles` | a fazer |
+| 1 | ⭐ Puzzles com os seus erros (revisão espaçada) | `xadrez-puzzles` | **feito** |
 | 2 | ⭐ Revisão por momentos-chave | `xadrez-momentos-chave` | a fazer |
 | 3 | ⭐ Aviso no Discord + relatório semanal | `xadrez-aviso-discord` | a fazer |
 | 4 | Tabuleiro interativo: arrastar, sons, variantes, jogar contra o Stockfish | `xadrez-tabuleiro-interativo` | a fazer |
@@ -21,8 +21,8 @@ para todas.
 | 9 | App no celular (PWA) e layout para tela pequena | `xadrez-app-celular` | a fazer |
 | 10 | Suporte ao Lichess | `xadrez-lichess` | a fazer |
 
-O puzzle (1) precisa de clique para mover: ele faz o básico, e a tarefa 4 reaproveita (ou o
-contrário, se a 4 vier antes).
+O puzzle (1) já fez o clique para mover, em `tabuleiro.js` (só lances legais, escolha de
+promoção, setas): a tarefa 4 reaproveita esse módulo e soma o arrastar.
 
 ## Infraestrutura (depois)
 
@@ -41,3 +41,4 @@ contrário, se a 4 vier antes).
 | Servidor único em Node 22, SQLite, fila, Stockfish nativo, testes | commit `1d7ba00` |
 | Login com token de acesso | [tarefa](login-com-token.md) |
 | Conta principal do Chess.com | [tarefa](conta-principal.md) |
+| Puzzles com os seus erros, revisão espaçada e aba "Treino" | `servidor/puzzles.js`, `treino.js`, `tabuleiro.js` |

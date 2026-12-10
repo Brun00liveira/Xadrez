@@ -2,7 +2,8 @@
 //   - serve a página com os cabeçalhos que liberam as threads do Stockfish no navegador;
 //   - coleta partidas novas do Chess.com e põe na fila;
 //   - analisa a fila com o Stockfish nativo (vários workers em paralelo);
-//   - API com login por token: /api/auth/*, /api/partidas, /api/estatisticas, /api/estado, /api/contas.
+//   - API com login por token: /api/auth/*, /api/partidas, /api/estatisticas, /api/estado, /api/contas,
+//     /api/puzzles.
 //
 //   node servidor/servidor.js        (Node 22 ou mais novo)
 //
@@ -23,6 +24,7 @@ if (maior < 22 || (maior === 22 && menor < 5)) {
 const { LEVELS } = await import('../core.js');
 const { abrirBanco, recuperarFila, sincronizarContasDoConfig, estadoDaFila, apagarTokensVencidos } = await import('./db.js');
 const { Analisadores, reclassificarAntigas } = await import('./analisador.js');
+const { regerarSeMudou } = await import('./puzzles.js');
 const { Coletor } = await import('./coletor.js');
 const { criarRoteador } = await import('./http.js');
 const { descobrirMotor } = await import('./motor.js');
@@ -91,6 +93,7 @@ servidor.listen(cfg.porta, '127.0.0.1', () => {
   setInterval(limparTokens, 6 * 3600e3).unref();
   importarJsonAntigo(db, DATA, log);
   reclassificarAntigas(db, log);
+  regerarSeMudou(db, log).catch(e => log('Puzzles: ' + e.message));   // sem travar a subida
 
   analisadores = new Analisadores(db, motorInfo, {
     quantidade: cfg.analisadores, threads: cfg.threadsPorMotor, hash: cfg.hashMB, log,

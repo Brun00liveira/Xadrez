@@ -5,6 +5,7 @@ import {
 } from './core.js';
 import { initStats, showStats, carregarEstatisticas } from './stats.js';
 import { initConta } from './conta.js';
+import { initTreino, showTreino, atualizarContador } from './treino.js';
 
 const $ = s => document.querySelector(s);
 
@@ -548,7 +549,9 @@ function showView(name) {
   document.querySelectorAll('.view-btn').forEach(b => b.classList.toggle('active', b.dataset.view === name));
   $('#analysisView').classList.toggle('active', name === 'analise');
   $('#statsView').classList.toggle('active', name === 'stats');
+  $('#treinoView').classList.toggle('active', name === 'treino');
   if (name === 'stats') { stopPlay(); showStats(); }
+  else if (name === 'treino') { stopPlay(); showTreino(); }
   else {
     requestAnimationFrame(moveInk);
     // se as estatísticas tomaram o motor no meio da análise, retoma
@@ -657,6 +660,7 @@ async function refreshServer() {
     if (fresh.length) showToast(fresh[0], fresh.length);
   }
   seenHashes = new Set(list.map(e => e.hash));
+  atualizarContador();   // partida nova analisada pode ter virado puzzle
 }
 
 function showToast(e, count) {
@@ -734,6 +738,7 @@ if (location.protocol === 'file:') $('#fileWarn').hidden = false;
 
 initStats({ openGame, topProgress, accColor, notationPt: () => state.pt });
 initConta();
+initTreino({ openGame });
 // Entrou, saiu ou mudou as contas: recarrega as análises do servidor (sem avisar das antigas).
 const recarregarServidor = () => { seenHashes = null; refreshServer(); };
 window.addEventListener('auth-mudou', () => { if (!auth.token()) principalCarregada = null; recarregarServidor(); });

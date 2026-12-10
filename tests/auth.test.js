@@ -355,7 +355,7 @@ test('migração 3: banco na versão 2 com contas já ligadas ganha a principal'
   ligar(u1, 'um'); ligar(u1, 'dois'); ligar(u2, 'tres');
   v2.close();
 
-  const db = abrirBanco(arq);
+  const db = abrirBanco(arq, { ateVersao: 3 });
   assert.equal(db.prepare("SELECT valor FROM meta WHERE chave = 'schema'").get().valor, '3');
   const principais = db.prepare(`SELECT uc.usuario_id, c.apelido FROM usuario_contas uc JOIN contas c ON c.id = uc.conta_id
     WHERE principal = 1 ORDER BY uc.usuario_id`).all().map(r => [r.usuario_id, r.apelido]);

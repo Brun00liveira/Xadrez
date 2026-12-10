@@ -20,13 +20,15 @@ Ao terminar uma tarefa, atualize a situação dela no backlog.
 | Arquivo | Papel |
 |---|---|
 | `core.js` | Regras compartilhadas por página e servidor: PGN, classificação, explicações, precisão, `analyzeGame`, `REGRAS_VERSAO`. Roda no navegador **e** no Node: nada de DOM nem de `fs` aqui. |
-| `app.js`, `stats.js`, `conta.js` | Telas (JS puro, módulos ES). Sem framework. |
+| `app.js`, `stats.js`, `conta.js`, `treino.js` | Telas (JS puro, módulos ES). Sem framework. |
+| `tabuleiro.js` | Tabuleiro clicável (só lances legais, promoção, setas). Usado no Treino. |
 | `servidor/servidor.js` | Sobe tudo: HTTP, coletor, workers. Sai quieto se a porta já estiver em uso. |
 | `servidor/http.js` | Roteador: arquivos estáticos (com lista de pastas bloqueadas), API, cabeçalhos de segurança. |
 | `servidor/auth.js` | Senha (scrypt), tokens (só o SHA-256 vai para o banco), limite de tentativas. |
 | `servidor/db.js` | SQLite (`node:sqlite`), migrações numeradas em `MIGRACOES`, todas as consultas. |
 | `servidor/coletor.js` | Chess.com: um pedido por vez, ETag, frequência adaptativa, põe na fila. |
 | `servidor/analisador.js` | Workers: cada um com o seu Stockfish, consomem a fila, gravam análise e lances. |
+| `servidor/puzzles.js` | Puzzles dos erros do usuário e revisão espaçada (Leitner), com as consultas deles. Mudou a regra de geração? Suba `PUZZLES_VERSAO`. |
 | `servidor/motor.js` | Stockfish nativo (`engine/nativo/`, fora do git), com reserva na versão WASM. |
 | `tests/` | `node --test`. `motor-falso.js` simula um motor UCI. |
 

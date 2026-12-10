@@ -22,6 +22,7 @@
     <nav class="views">
       <button class="view-btn active" data-view="analise">Análise</button>
       <button class="view-btn" data-view="stats">Minhas estatísticas</button>
+      <button class="view-btn" data-view="treino">Treino <span class="view-count" id="treinoCount" hidden></span></button>
     </nav>
     <button class="conta-btn" id="btnConta" type="button">Entrar</button>
   </div>
@@ -182,6 +183,17 @@
     </div>
   </div>
   <div id="stBody"></div>
+</main>
+
+<main class="layout treino-view view" id="treinoView">
+  <section class="board-col">
+    <div class="card comment" id="trEnunciado"></div>
+    <div class="board-wrap"><div id="trBoard"></div></div>
+  </section>
+  <section class="side-col">
+    <div class="card tr-painel" id="trPainel"></div>
+    <div class="card" id="trResumo" hidden></div>
+  </section>
 </main>
 
 <footer class="foot">Motor Stockfish 19 Lite (GPL) · Peças cburnett de Colin M.L. Burnett</footer>
