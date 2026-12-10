@@ -1,7 +1,7 @@
 # Xadrez
 
-Analisador de partidas de xadrez que roda inteiro no navegador. Cole um PGN ou busque suas
-partidas no Chess.com e o Stockfish avalia cada lance: brilhante, ótima, melhor, excelente,
+Analisador de partidas de xadrez. Cole um PGN ou busque suas partidas no Chess.com e o
+Stockfish avalia cada lance: brilhante, ótima, melhor, excelente,
 boa, imprecisão, erro, chance perdida ou capivarada.
 
 ## O que tem
@@ -14,53 +14,87 @@ boa, imprecisão, erro, chance perdida ou capivarada.
   por fase do jogo, por peça, por tempo no relógio e por situação (ganhando, equilibrado,
   perdendo). Também mostra aberturas, rating e seus piores lances.
 - Aceita notação em português (C, B, T, D, R) e em inglês (N, B, R, Q, K).
-- As análises ficam salvas no navegador, então reabrir uma partida é instantâneo.
+- **Análise automática**: o servidor percebe quando você termina uma partida no Chess.com
+  e analisa sozinho; quando você abre a página, ela já está pronta.
+- As análises ficam salvas (no navegador e no banco), então reabrir uma partida é instantâneo.
 
 ## Como rodar
 
-A página precisa ser servida por HTTP (o motor roda num Web Worker). Qualquer servidor
-estático serve. Com o PHP:
+Precisa do **Node 22.5 ou mais novo** (o banco é o SQLite que já vem no Node). Com o nvm:
+`nvm use 22.14.0` (a versão está em `.nvmrc`).
+
+1. Copie `servidor/config.exemplo.json` para `servidor/config.json` e coloque seu usuário do Chess.com.
+2. Baixe o Stockfish nativo (uma vez por máquina): `npm run baixar-stockfish`
+3. Suba o servidor: `npm start` e abra http://localhost:8765/
+
+Para ele subir sozinho ao ligar o PC (e voltar se cair): `servidor\agendar.cmd`. A tarefa
+roda a cada minuto e, se o servidor já estiver no ar, sai na hora. Para tirar:
+`servidor\desagendar.cmd`. O `rodar-oculto.vbs` acha o Node 22 do nvm sozinho, sem
+mudar a versão global.
+
+## Como funciona
 
 ```
-php -S localhost:8765
+Navegador ──► servidor/http.js (página + API) ──► data/xadrez.db (SQLite)
+                                                     ▲
+              servidor/coletor.js (Chess.com) ──► fila ──► servidor/analisador.js ×N
+                                                          (Stockfish nativo)
 ```
 
-Depois abra http://localhost:8765/.
+- **Coletor**: consulta o Chess.com um pedido por vez, com ETag (se nada mudou, a resposta
+  vem vazia) e com frequência adaptativa: quem jogou há pouco é consultado a cada minuto,
+  quem está parado, a cada 5 ou 20 minutos. Com a página aberta, ela pede uma consulta na hora.
+- **Fila com prioridade**: a partida que acabou de terminar passa na frente do histórico.
+- **Workers**: cada um tem o seu Stockfish e analisa uma partida por vez
+  (`analisadores` no config). Se o servidor cair, o que estava rodando volta para a fila.
+- **Cache de posições**: avaliações das aberturas são reaproveitadas entre partidas
+  (e entre usuários).
+- **Versão das regras** (`REGRAS_VERSAO` no `core.js`): o banco guarda as avaliações do motor;
+  ao mudar a classificação ou a precisão, suba esse número e o servidor reclassifica tudo
+  sem rodar o motor de novo.
+- A análise feita **no navegador** (colar PGN, partidas de outras pessoas) continua igual,
+  com o Stockfish 19 Lite em várias threads.
 
-## Análise automática (cron)
+Em `config.json`: `nivel` é a força do motor (`rapida`, `normal`, `forte`, `maxima`),
+`diasParaTras` diz até quantos dias atrás buscar na primeira vez, `analisadores` é quantas
+partidas analisar ao mesmo tempo (um núcleo cada). O log fica em `data/servidor.log`.
 
-O worker busca suas partidas novas no Chess.com, analisa com o Stockfish e salva em JSON.
-Quando você abre a página, a partida já está pronta, e um aviso aparece quando uma nova
-partida termina de ser analisada.
+### API
 
-1. Copie `worker/config.exemplo.json` para `worker/config.json` e coloque seu usuário.
-2. Teste uma vez: `node worker/analisar.js --max 1`
-3. Agende para rodar a cada minuto (Windows): `worker\agendar.cmd`. Para parar: `worker\desagendar.cmd`.
+| Rota | O que devolve |
+|---|---|
+| `GET /api/partidas?usuario=x` | Partidas analisadas (precisão, contagem por categoria...) |
+| `GET /api/partidas/<hash>` | Análise completa de uma partida |
+| `GET /api/estatisticas/<usuario>` | Erros graves e precisão por fase e por peça |
+| `GET /api/estado` | Fila, workers, cache e pedidos ao Chess.com |
+| `POST /api/contas` `{"apelido": "x"}` | Passa a acompanhar uma conta |
+| `POST /api/contas/<usuario>/atualizar` | Consulta o Chess.com agora |
 
-Em `config.json`: `nivel` é a força do motor (`rapida`, `normal`, `forte`, `maxima`) e
-`diasParaTras` diz até quantos dias atrás procurar partidas. Se uma execução ainda estiver
-rodando, a seguinte sai na hora (arquivo `data/.lock`). O que cada execução fez fica em
-`data/worker.log`.
+O servidor só escuta em `localhost`. Os POST exigem JSON vindo da própria página.
 
-Arquivos gerados (fora do git): `data/index.json` (lista das partidas analisadas) e
-`data/partidas/<hash>.json` (análise completa de cada uma).
+## Testes
+
+`npm test` roda os testes de `tests/`: leitura de PGN, classificação, explicações, precisão,
+fila, coletor (com um Chess.com de mentira), workers (com um motor de mentira) e a segurança
+do HTTP.
 
 ## Arquivos
 
 | Arquivo | O que faz |
 |---|---|
 | `index.html`, `style.css` | Página e visual |
-| `core.js` | Motor, leitura de PGN, classificação dos lances, cache e API do Chess.com |
+| `core.js` | Regras compartilhadas por página e servidor: PGN, classificação, explicações, precisão |
 | `app.js` | Tela de análise |
 | `stats.js` | Tela de estatísticas |
-| `engine/` | Stockfish 19 Lite (WebAssembly), com e sem várias threads |
-| `sw.js`, `coi.js` | Liberam várias threads para o motor (cross-origin isolation) |
-| `worker/` | Análise automática: `analisar.js`, configuração e scripts do agendador |
+| `servidor/` | Servidor: HTTP, banco, coletor, workers, motor nativo e scripts do agendador |
+| `tests/` | Testes (`node --test`) |
+| `engine/` | Stockfish 19 Lite (WebAssembly) para o navegador; `engine/nativo/` é baixado (fora do git) |
+| `sw.js` | Só desinstala o service worker antigo (o isolamento agora vem do servidor) |
 | `lib/chess.js` | Regras do xadrez (chess.js) |
 | `pieces/` | Peças "cburnett" |
 
 ## Créditos
 
-- [Stockfish 19](https://stockfishchess.org/) via [stockfish.js](https://github.com/nmrugg/stockfish.js), licença GPL v3.
+- [Stockfish 19](https://stockfishchess.org/) (nativo no servidor) e via [stockfish.js](https://github.com/nmrugg/stockfish.js) no navegador, licença GPL v3.
 - [chess.js](https://github.com/jhlywa/chess.js), licença BSD-2.
 - Peças "cburnett" de Colin M.L. Burnett, licença GPL v2+.

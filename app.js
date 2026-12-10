@@ -628,7 +628,7 @@ function ccAppend() {
 }
 
 /* ------------------------------------------------------------------ */
-/* Análises automáticas (worker/cron): marca na lista e avisa as novas */
+/* Análises automáticas (servidor): marca na lista e avisa as novas */
 /* ------------------------------------------------------------------ */
 let serverByUrl = new Map();
 let seenHashes = null;
@@ -644,12 +644,17 @@ function markCcList() {
 }
 
 async function refreshServer() {
+  // Página aberta = você provavelmente está jogando: pede ao servidor para olhar o Chess.com agora.
+  const me = (localStorage.getItem('ccUser') || '').toLowerCase();
+  if (me && document.visibilityState === 'visible') {
+    fetch(`api/contas/${encodeURIComponent(me)}/atualizar`, { method: 'POST', headers: { 'Content-Type': 'application/json' } })
+      .catch(() => { /* sem servidor: tudo bem */ });
+  }
   const list = await loadServerIndex();
   serverByUrl = new Map(list.map(e => [e.url, e]));
   markCcList();
   if (seenHashes) {
-    const me = (localStorage.getItem('ccUser') || '').toLowerCase();
-    // só avisa de partidas que terminaram há pouco (não da fila antiga que o worker está pondo em dia)
+    // só avisa de partidas que terminaram há pouco (não da fila antiga que o servidor está pondo em dia)
     const fresh = list.filter(e => !seenHashes.has(e.hash) && (!me || e.usuario === me) && e.fim > pageOpenedAt - 3600);
     if (fresh.length) showToast(fresh[0], fresh.length);
   }

@@ -1,0 +1,9 @@
+{
+  "porta": 8765,
+  "contas": ["seu_usuario_no_chess_com"],
+  "nivel": "normal",
+  "diasParaTras": 7,
+  "analisadores": 2,
+  "threadsPorMotor": 1,
+  "hashMB": 64
+}

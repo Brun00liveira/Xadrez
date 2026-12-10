@@ -1,23 +1,5 @@
-// Service worker que deixa a página "cross-origin isolated".
-// Isso libera o SharedArrayBuffer, que o Stockfish precisa para usar várias threads.
-// Só mexe nas respostas do próprio site; pedidos para o Chess.com passam direto.
-
+// O isolamento (que libera as threads do Stockfish) agora vem dos cabeçalhos do servidor/servidor.js.
+// Este arquivo só existe para desinstalar o service worker antigo de quem já tinha aberto a página.
+// Pode ser apagado daqui a algum tempo.
 self.addEventListener('install', () => self.skipWaiting());
-self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
-
-self.addEventListener('fetch', e => {
-  const req = e.request;
-  if (req.cache === 'only-if-cached' && req.mode !== 'same-origin') return;
-  if (new URL(req.url).origin !== self.location.origin) return;
-
-  e.respondWith(
-    fetch(req).then(res => {
-      if (res.status === 0) return res;
-      const headers = new Headers(res.headers);
-      headers.set('Cross-Origin-Opener-Policy', 'same-origin');
-      headers.set('Cross-Origin-Embedder-Policy', 'require-corp');
-      headers.set('Cross-Origin-Resource-Policy', 'same-origin');
-      return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
-    })
-  );
-});
+self.addEventListener('activate', e => e.waitUntil(self.registration.unregister()));

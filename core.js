@@ -3,7 +3,8 @@ import { Chess } from './lib/chess.js';
 export { Chess };
 
 // Stockfish 19 Lite. Com a página isolada (sw.js), usa a versão com várias threads.
-// Este arquivo roda no navegador e também no Node (worker/analisar.js).
+// Este arquivo roda no navegador e também no Node (servidor/).
+// No servidor, o motor é o Stockfish nativo (servidor/motor.js).
 const IN_BROWSER = typeof window !== 'undefined';
 const MULTI = typeof SharedArrayBuffer !== 'undefined' && typeof self !== 'undefined' && self.crossOriginIsolated === true;
 const ENGINE_PATH = MULTI ? 'engine/stockfish-19-lite.js' : 'engine/stockfish-19-lite-single.js';
@@ -73,7 +74,11 @@ function workerTransport(path) {
 }
 
 class Engine {
-  constructor(transport) {
+  // opts: { threads, hash (MB), lines (MultiPV) }. O servidor usa vários motores ao mesmo tempo.
+  constructor(transport, opts = {}) {
+    const threads = opts.threads ?? ENGINE.threads;
+    const hash = opts.hash ?? 32;
+    const multiPv = opts.lines ?? ENGINE.lines;
     this.handlers = new Set();
     this.queue = Promise.resolve();
     this.t = transport;
@@ -84,9 +89,9 @@ class Engine {
       });
       this.waitFor(l => l.startsWith('uciok'))
         .then(() => {
-          if (ENGINE.threads > 1) this.send(`setoption name Threads value ${ENGINE.threads}`);
-          this.send('setoption name Hash value 32');
-          this.send(`setoption name MultiPV value ${ENGINE.lines}`);
+          if (threads > 1) this.send(`setoption name Threads value ${threads}`);
+          this.send(`setoption name Hash value ${hash}`);
+          this.send(`setoption name MultiPV value ${multiPv}`);
           this.send('isready');
           return this.waitFor(l => l.startsWith('readyok'));
         })
@@ -144,8 +149,10 @@ function getEngine() {
   if (!engine) engine = new Engine(transportFactory());
   return engine;
 }
-// O worker do Node troca o transporte por um processo filho.
+// O Node troca o transporte por um processo filho.
 export function useEngineTransport(factory) { transportFactory = factory; engine = null; }
+// Motor independente (o servidor roda vários em paralelo, cada um com sua partida).
+export const createEngine = (transport, opts) => new Engine(transport, opts);
 export function closeEngine() {
   if (engine && engine.t.close) engine.t.close();
   engine = null;
@@ -576,12 +583,20 @@ export function playerAccuracy(game, color) {
 /* ------------------------------------------------------------------ */
 /* Guardar análises: cache do navegador e arquivos JSON do servidor     */
 /* ------------------------------------------------------------------ */
+// Sobe este número sempre que mudar a classificação, a precisão ou as explicações:
+// o servidor reclassifica as análises antigas a partir das avaliações salvas (sem rodar o motor).
+export const REGRAS_VERSAO = 1;
+
+// Chave de uma posição para o cache compartilhado: peças, vez, roques e en passant
+// (sem os contadores de lances, que não mudam a avaliação do motor).
+export const fenKey = fen => fen.split(' ').slice(0, 4).join(' ');
+
 const CACHE_PREFIX = 'xa2:';   // xa2 = Stockfish 19 (as análises do 17.1 são descartadas)
 if (LS) {
   try { Object.keys(LS).filter(k => k.startsWith('xa1:')).forEach(k => LS.removeItem(k)); } catch { /* ignora */ }
 }
 
-// Identidade de uma partida: a mesma no navegador e no worker (nome do arquivo em data/partidas/).
+// Identidade de uma partida: a mesma no navegador e no servidor (coluna partidas.hash).
 export function gameHash(game) {
   const s = (game.startFen || '') + '|' + game.moves.map(m => m.lan).join(' ');
   let h = 5381;
@@ -596,7 +611,7 @@ function setLines(P, lines) {
   P.pv = lines[0] ? lines[0].pv : [];
 }
 
-// Formato salvo (localStorage e data/partidas/*.json): p = [[avaliação, melhor lance, linhas], ...]
+// Formato salvo (localStorage e analises.dados no banco): p = [[avaliação, melhor lance, linhas], ...]
 export function serializeAnalysis(game) {
   return {
     p: game.positions.map(P => [P.eval, P.best || null,
@@ -641,12 +656,12 @@ function saveCache(game, rank) {
   }
 }
 
-// Análises feitas pelo worker (cron): data/index.json lista o que existe em data/partidas/.
+// Análises feitas pelo servidor (servidor/servidor.js): /api/partidas lista o que já está pronto.
 let serverIndex = new Map();   // hash -> entrada do índice
 export async function loadServerIndex() {
   if (!IN_BROWSER) return [];
   try {
-    const r = await fetch('data/index.json', { cache: 'no-cache' });
+    const r = await fetch('api/partidas', { cache: 'no-cache' });
     if (!r.ok) return [];
     const idx = await r.json();
     const list = idx.partidas || [];
@@ -656,7 +671,7 @@ export async function loadServerIndex() {
 }
 
 export async function fetchServerGame(hash) {
-  const r = await fetch(`data/partidas/${hash}.json`, { cache: 'no-cache' });
+  const r = await fetch(`api/partidas/${encodeURIComponent(hash)}`, { cache: 'no-cache' });
   if (!r.ok) throw new Error('Análise não encontrada no servidor.');
   return r.json();
 }
@@ -672,8 +687,16 @@ async function loadServer(game, minRank) {
 /* Analisar uma partida inteira                                        */
 /* ------------------------------------------------------------------ */
 // Retorna true se terminou, false se foi interrompida por outra análise.
-// Ordem: cache do navegador → JSON do worker → motor.
-export async function analyzeGame(game, levelKey, { token, onStep = () => {}, useSaved = true } = {}) {
+// Ordem: cache do navegador → análise do servidor → motor.
+// Opções do servidor:
+//   engine         motor próprio (createEngine); sem isso usa o motor compartilhado da página
+//   isAlive        () => bool; false interrompe (padrão: o token de jobs)
+//   positionCache  { get(chave, rank), set(chave, rank, dados) } para posições repetidas entre partidas
+//   cacheMaxPly    só usa o cache de posições até este lance (aberturas se repetem; o meio-jogo quase nunca)
+export async function analyzeGame(game, levelKey, {
+  token, onStep = () => {}, useSaved = true, engine: ownEngine = null,
+  isAlive = () => jobs.alive(token), positionCache = null, cacheMaxPly = 24,
+} = {}) {
   const level = LEVELS[levelKey] || LEVELS.rapida;
   const N = game.positions.length;
   if (useSaved && loadCache(game, level.rank)) { onStep(N, N, true); return true; }
@@ -683,30 +706,49 @@ export async function analyzeGame(game, levelKey, { token, onStep = () => {}, us
     return true;
   }
 
-  const eng = getEngine();
+  const eng = ownEngine || getEngine();
   try { await eng.ready; }
-  catch (e) { engine = null; throw e; }
+  catch (e) { if (!ownEngine) engine = null; throw e; }
 
   for (let i = 0; i < N; i++) {
-    if (!jobs.alive(token)) return false;
+    if (!isAlive()) return false;
     const P = game.positions[i];
     if (P.result) {
       P.eval = { result: P.result };
       P.best = null; P.second = null; P.pv = []; P.lines = [];
     } else {
-      const r = await eng.analyze(P.fen, level.go);
-      if (!jobs.alive(token)) return false;
-      const lines = Object.keys(r.lines).sort((a, b) => a - b)
-        .map(k => ({ ev: toWhite(r.lines[k], P.stm), pv: r.lines[k].pv, depth: r.lines[k].depth }));
+      const useCache = positionCache && i <= cacheMaxPly;
+      const key = useCache ? fenKey(P.fen) : null;
+      let hit = useCache ? await positionCache.get(key, level.rank) : null;
+      if (!hit) {
+        const r = await eng.analyze(P.fen, level.go);
+        if (!isAlive()) return false;
+        const lines = Object.keys(r.lines).sort((a, b) => a - b)
+          .map(k => ({ ev: toWhite(r.lines[k], P.stm), pv: r.lines[k].pv.slice(0, 10), depth: r.lines[k].depth }));
+        hit = { best: r.best && r.best !== '(none)' ? r.best : (lines[0] ? lines[0].pv[0] : null), lines };
+        if (useCache) await positionCache.set(key, level.rank, hit);
+      }
       P.eval = { cp: 0 };
-      setLines(P, lines);
-      P.best = r.best && r.best !== '(none)' ? r.best : (lines[0] ? lines[0].pv[0] : null);
+      setLines(P, hit.lines);
+      P.best = hit.best;
     }
     if (i > 0) classify(game, i - 1);
     onStep(i + 1, N, false);
   }
   if (useSaved) saveCache(game, level.rank);
   return true;
+}
+
+// Resumo por cor (precisão e quantos lances de cada categoria), para listas e estatísticas.
+export function gameSummary(game) {
+  const out = {};
+  for (const side of ['w', 'b']) {
+    const contagem = Object.fromEntries(ORDER.map(c => [c, 0]));
+    game.moves.forEach(m => { if (m.color === side && m.cls) contagem[m.cls]++; });
+    const acc = playerAccuracy(game, side);
+    out[side] = { precisao: acc == null ? null : +acc.toFixed(1), contagem };
+  }
+  return out;
 }
 
 /* ------------------------------------------------------------------ */

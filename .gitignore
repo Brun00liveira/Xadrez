@@ -1,7 +1,10 @@
-# análises geradas pelo worker (cron)
+# banco, logs e análises antigas (gerados pelo servidor)
 data/
 
-# configuração local (tem o seu usuário do Chess.com); o modelo é worker/config.exemplo.json
-worker/config.json
+# configuração local (tem o seu usuário do Chess.com); o modelo é servidor/config.exemplo.json
+servidor/config.json
+
+# Stockfish nativo: cada máquina baixa o seu com "npm run baixar-stockfish"
+engine/nativo/
 
 node_modules/

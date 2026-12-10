@@ -3,8 +3,12 @@
   "private": true,
   "type": "module",
   "description": "Analisador de partidas de xadrez com Stockfish",
+  "engines": {
+    "node": ">=22.5"
+  },
   "scripts": {
-    "analisar": "node worker/analisar.js",
-    "servidor": "php -S localhost:8765"
+    "start": "node --disable-warning=ExperimentalWarning servidor/servidor.js",
+    "test": "node --disable-warning=ExperimentalWarning --test \"tests/*.test.js\"",
+    "baixar-stockfish": "node servidor/baixar-stockfish.js"
   }
 }
