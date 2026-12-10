@@ -695,3 +695,36 @@ button.conta-estrela:hover { color: #e8b53f; background: rgba(232,181,63,.12); }
 .tr-temas th { text-align: left; font-size: 12px; color: var(--muted); font-weight: 600; padding: 4px 6px; }
 .tr-temas td { padding: 6px; border-top: 1px solid var(--line); }
 .tr-temas th:not(:first-child), .tr-temas td:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* ---------- Revisão por momentos-chave ---------- */
+.review-cta { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
+.review-cta[hidden] { display: none; }
+.review-btn { width: 100%; }
+.review-bar {
+  display: flex; align-items: center; gap: 8px; margin-left: 32px; padding: 8px 10px 8px 14px;
+  border-radius: 12px; background: var(--card); border: 1px solid var(--line);
+  animation: fadeUp .25s var(--ease) both;
+}
+.review-bar[hidden] { display: none; }
+.review-bar .rv-pos { flex: 1; display: flex; align-items: center; gap: 8px; font-size: 14px; color: #d2d5d8; min-width: 0; }
+.review-bar .btn:disabled { opacity: .4; cursor: default; }
+.rv-quem {
+  display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 700;
+  letter-spacing: .02em; white-space: nowrap;
+}
+.rv-quem.eu { background: rgba(79,143,224,.2); color: #8db8f0; }
+.rv-quem.adv { background: rgba(232,181,63,.16); color: #e8c46f; }
+.comment .head .rv-quem { margin-left: auto; }
+.arrows path.played { animation-delay: 0s; }
+
+.graph-dots { position: absolute; inset: 0; pointer-events: none; }
+.graph-dot {
+  position: absolute; width: 12px; height: 12px; margin: -6px 0 0 -6px; padding: 0; border-radius: 50%;
+  border: 2px solid #1d1f23; cursor: pointer; pointer-events: auto;
+  transition: transform .15s var(--ease);
+}
+.graph-dot.eu { background: #4f8fe0; }
+.graph-dot.adv { background: #e8b53f; }
+.graph-dot:hover, .graph-dot:focus-visible { transform: scale(1.35); outline: none; }
+.graph-dot.ativo { transform: scale(1.45); box-shadow: 0 0 0 3px rgba(255,255,255,.55); }
+@media (max-width: 980px) { .review-bar { flex-wrap: wrap; } .review-bar .rv-pos { flex-basis: 100%; } }

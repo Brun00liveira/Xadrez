@@ -1,7 +1,7 @@
 import {
   Chess, CATS, ORDER, pieceImg, badge, esc, fmtSan, parseGame, winPct, fmtEval, pvToSan,
   playerAccuracy, analyzeGame, jobs, ccFetch, ccArchivesUrl, ccSide, ccOutcome, CC_TIME, ENGINE, explainMove,
-  loadServerIndex, fetchServerGame, auth, api,
+  loadServerIndex, fetchServerGame, auth, api, momentosChave,
 } from './core.js';
 import { initStats, showStats, carregarEstatisticas } from './stats.js';
 import { initConta } from './conta.js';
@@ -9,7 +9,9 @@ import { initTreino, showTreino, atualizarContador } from './treino.js';
 
 const $ = s => document.querySelector(s);
 
-const state = { game: null, cur: 0, flipped: false, pt: true, token: 0, analyzing: false };
+// momentos: momentosChave() da partida (calculado quando a análise termina)
+// review: { idx } quando o modo "Revisar momentos-chave" está ligado
+const state = { game: null, cur: 0, flipped: false, pt: true, token: 0, analyzing: false, momentos: null, review: null };
 const fmt = san => fmtSan(san, state.pt);
 
 /* ------------------------------------------------------------------ */
@@ -25,6 +27,8 @@ async function runAnalysis() {
   const token = jobs.claim();
   state.token = token;
   state.analyzing = true;
+  state.momentos = null;
+  state.review = null;
   const level = $('#level').value;
   setStatus('Carregando o motor…', 0.02, 'busy');
 
@@ -52,6 +56,8 @@ function loadAndAnalyze(startPly = 0) {
   catch (e) { setStatus(e.message, 0, 'error'); return; }
   stopPlay();
   state.game = game;
+  state.momentos = null;
+  state.review = null;
   state.cur = Math.min(startPly, game.moves.length);
   state.pt = game.mode === 'pt';
   $('#notation').value = state.pt ? 'pt' : 'en';
@@ -93,6 +99,9 @@ export function topProgress(frac, kind) {
 }
 
 function render(scroll = true, animate = true) {
+  const g = state.game;
+  if (g && !state.analyzing && !state.momentos && g.positions.every(p => p.eval)) state.momentos = momentosChave(g);
+  renderReviewBar();
   renderBoard(animate);
   renderEval();
   renderPlayers();
@@ -118,7 +127,9 @@ const dist = (a, b) => Math.hypot(a.charCodeAt(0) - b.charCodeAt(0), a[1] - b[1]
 function renderBoard(animate) {
   const game = state.game;
   const fen = game ? game.positions[state.cur].fen : new Chess().fen();
-  const last = game && state.cur > 0 ? game.moves[state.cur - 1] : null;
+  const rv = momentoAtual();
+  // revisão: a posição é a de ANTES do lance do momento; as casas marcadas são as desse lance
+  const last = rv ? rv.m : game && state.cur > 0 ? game.moves[state.cur - 1] : null;
 
   const tint = last ? (last.cls ? CATS[last.cls].color : '#f2cf5b') : '';
   const sKey = `${state.flipped}|${last ? last.from + last.to : ''}|${tint}`;
@@ -144,7 +155,7 @@ function renderBoard(animate) {
   syncPieces(fen, animate);
 
   const slot = $('#badgeSlot');
-  const bKey = last && last.cls ? `${state.cur}|${last.cls}|${state.flipped}` : '';
+  const bKey = last && last.cls && !rv ? `${state.cur}|${last.cls}|${state.flipped}` : '';
   if (bKey !== ui.badgeKey) {
     ui.badgeKey = bKey;
     slot.innerHTML = bKey ? badge(last.cls) : '';
@@ -152,16 +163,24 @@ function renderBoard(animate) {
   }
 
   // verde: o que devia ter sido jogado · vermelha: a resposta do adversário depois de um lance ruim
-  const showArrow = last && last.cls && last.bestSan && !['melhor', 'otima', 'brilhante', 'forcado'].includes(last.cls);
-  const best = showArrow ? game.positions[state.cur - 1].best : null;
-  const isBad = last && ['imprecisao', 'erro', 'perdida', 'capivarada'].includes(last.cls);
-  const why = isBad ? explainMove(game, state.cur - 1, state.pt) : null;
-  const threat = why && why.threat && !game.positions[state.cur].result ? game.positions[state.cur].best : null;
-  const aKey = best || threat ? `${state.cur}|${best}|${threat}|${state.flipped}` : '';
+  // revisão: seta do lance jogado (na cor da classe) e a do melhor (verde)
+  let best = null, threat = null, played = null;
+  if (rv) {
+    played = rv.m.from + rv.m.to;
+    if (rv.P.best && rv.P.best !== rv.m.lan) best = rv.P.best;
+  } else {
+    const showArrow = last && last.cls && last.bestSan && !['melhor', 'otima', 'brilhante', 'forcado'].includes(last.cls);
+    best = showArrow ? game.positions[state.cur - 1].best : null;
+    const isBad = last && ['imprecisao', 'erro', 'perdida', 'capivarada'].includes(last.cls);
+    const why = isBad ? explainMove(game, state.cur - 1, state.pt) : null;
+    threat = why && why.threat && !game.positions[state.cur].result ? game.positions[state.cur].best : null;
+  }
+  const aKey = best || threat || played ? `${state.cur}|${best}|${threat}|${played}|${state.flipped}` : '';
   if (aKey !== ui.arrowKey) {
     ui.arrowKey = aKey;
     $('#arrows').innerHTML =
-      (threat ? `<path class="threat" d="${arrowPath(threat.slice(0, 2), threat.slice(2, 4))}" fill="#e0533f"/>` : '')
+      (played ? `<path class="played" d="${arrowPath(played.slice(0, 2), played.slice(2, 4))}" fill="${CATS[rv.m.cls].color}"/>` : '')
+      + (threat ? `<path class="threat" d="${arrowPath(threat.slice(0, 2), threat.slice(2, 4))}" fill="#e0533f"/>` : '')
       + (best ? `<path d="${arrowPath(best.slice(0, 2), best.slice(2, 4))}" fill="#7cc04a"/>` : '');
   }
 }
@@ -258,11 +277,24 @@ function renderPlayers() {
   setHTML($('#playerBottom'), one(state.flipped ? 'b' : 'w'));
 }
 
+const TEXT = {
+  brilhante:  'Entrega material e mesmo assim é o caminho certo!',
+  otima:      'O único lance que segura a posição.',
+  melhor:     'Exatamente o lance que o motor escolheria.',
+  excelente:  'Praticamente tão bom quanto o melhor lance.',
+  boa:        'Lance razoável, mas havia algo melhor.',
+  forcado:    'Era o único lance possível.',
+  imprecisao: 'Deixa escapar um pouco da posição.',
+  erro:       'Piora bastante a posição.',
+  perdida:    'O adversário tinha acabado de errar e a chance passou.',
+  capivarada: 'Lance muito ruim, muda o rumo da partida.',
+};
+
 let commentKey = '';
 function renderComment() {
   const game = state.game;
   const box = $('#comment');
-  const key = game ? `${state.token}|${state.cur}|${game.moves[state.cur - 1]?.cls || ''}` : 'none';
+  const key = game ? `${state.token}|${state.cur}|${game.moves[state.cur - 1]?.cls || ''}|${state.review ? state.review.idx : ''}` : 'none';
   const anim = key !== commentKey;
   commentKey = key;
   const wrap = body => `<div class="inner${anim ? ' anim' : ''}">${body}</div>`;
@@ -273,6 +305,22 @@ function renderComment() {
       <div class="text">Busque sua partida no Chess.com ou cole um PGN. Cada lance recebe uma classificação, de brilhante a capivarada.</div>`));
     return;
   }
+  const rv = momentoAtual();
+  if (rv) {
+    const m = rv.m;
+    box.style.setProperty('--cat', CATS[m.cls].color);
+    const why = explainMove(game, rv.ply, state.pt);
+    const melhor = m.bestSan
+      ? `<div class="bestline">Melhor era <b>${fmt(m.bestSan)}</b>`
+        + (rv.P.pv && rv.P.pv.length > 1 ? `<span class="pv">${pvToSan(rv.P.fen, rv.P.pv, state.pt)}</span>` : '') + `</div>`
+      : '';
+    setHTML(box, wrap(`<div class="head">${badge(m.cls)} ${m.num}${m.color === 'w' ? '.' : '...'} ${fmt(m.san)}
+        <span class="cat-name">${CATS[m.cls].label}</span>${tagQuem(m.color)}</div>
+      <div class="text">${esc(playerName(m.color))} joga <b>${fmt(m.san)}</b> e a avaliação vai de
+        <b>${evTxt(rv.P.eval)}</b> para <b>${evTxt(rv.Q.eval)}</b>. ${why ? why.text : TEXT[m.cls]}</div>${melhor}`));
+    return;
+  }
+
   const P = game.positions[state.cur];
   const evHtml = P.eval ? `<span class="eval${winPct(P.eval) < 50 ? ' neg' : ''}">${fmtEval(P.eval)}</span>` : '';
 
@@ -293,18 +341,6 @@ function renderComment() {
   }
   box.style.setProperty('--cat', CATS[m.cls].color);
   const prevP = game.positions[state.cur - 1];
-  const TEXT = {
-    brilhante:  'Entrega material e mesmo assim é o caminho certo!',
-    otima:      'O único lance que segura a posição.',
-    melhor:     'Exatamente o lance que o motor escolheria.',
-    excelente:  'Praticamente tão bom quanto o melhor lance.',
-    boa:        'Lance razoável, mas havia algo melhor.',
-    forcado:    'Era o único lance possível.',
-    imprecisao: 'Deixa escapar um pouco da posição.',
-    erro:       'Piora bastante a posição.',
-    perdida:    'O adversário tinha acabado de errar e a chance passou.',
-    capivarada: 'Lance muito ruim, muda o rumo da partida.',
-  };
   // explicação do lance (material, tática, mate); sem ela, usa o texto genérico
   const why = explainMove(game, state.cur - 1, state.pt);
   const extra = P.eval && P.eval.result && P.eval.result !== 'draw' ? ' Xeque-mate!' : '';
@@ -368,18 +404,19 @@ function buildMoves() {
 function updateMoves(scroll) {
   const game = state.game;
   if (!game) return;
+  const alvo = state.review ? state.cur + 1 : state.cur;
   moveCells.forEach((el, i) => {
     const m = game.moves[i];
     if (m.cls && el._cls !== m.cls) {
       el._cls = m.cls;
       el.firstChild.innerHTML = badge(m.cls);
     }
-    el.classList.toggle('cur', state.cur === i + 1);
+    el.classList.toggle('cur', alvo === i + 1);
   });
   if (scroll) {
     const box = $('#moves');
-    const el = moveCells[state.cur - 1];
-    if (!el) { if (state.cur === 0) box.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+    const el = moveCells[alvo - 1];
+    if (!el) { if (alvo === 0) box.scrollTo({ top: 0, behavior: 'smooth' }); return; }
     const top = el.offsetTop, bottom = top + el.offsetHeight;
     if (top < box.scrollTop + 8) box.scrollTo({ top: top - 40, behavior: 'smooth' });
     else if (bottom > box.scrollTop + box.clientHeight - 8) box.scrollTo({ top: bottom - box.clientHeight + 40, behavior: 'smooth' });
@@ -408,7 +445,7 @@ function buildSummary() {
       <td><span class="cat">${badge(cls)} ${CATS[cls].label}</span></td>
       <td id="cnt-b-${cls}" class="zero">0</td></tr>`;
   }
-  $('#summary').innerHTML = `<div class="rings">${ring('w')}${ring('b')}</div><table class="sum-table">${rows}</table>`;
+  $('#summary').innerHTML = `<div class="review-cta" id="reviewCta" hidden></div><div class="rings">${ring('w')}${ring('b')}</div><table class="sum-table">${rows}</table>`;
 }
 
 export function accColor(a) {
@@ -419,6 +456,12 @@ function updateSummary() {
   const game = state.game;
   if (!game || !game.moves.some(m => m.cls)) return;
   $('#summaryCard').hidden = false;
+  const n = state.momentos ? state.momentos.length : 0;
+  const cta = $('#reviewCta');
+  cta.hidden = !n;
+  setHTML(cta, n ? `<button class="btn primary review-btn" type="button" data-review>
+    Revisar momentos-chave (${n})</button>
+    <span class="muted small">Só os lances que decidiram a partida, com a explicação de cada um.</span>` : '');
   for (const color of ['w', 'b']) {
     const a = playerAcc(color);
     const ring = $(`#ring-${color}`);
@@ -442,7 +485,7 @@ function renderGraph() {
   const svg = $('#graph');
   const game = state.game;
   const cursor = $('#graphCursor');
-  if (!game) { svg.innerHTML = ''; cursor.style.display = 'none'; return; }
+  if (!game) { svg.innerHTML = ''; setHTML($('#graphDots'), ''); cursor.style.display = 'none'; return; }
   const N = game.positions.length;
   const W = Math.max(N - 1, 1);
   svg.setAttribute('viewBox', `0 0 ${W} 100`);
@@ -462,6 +505,14 @@ function renderGraph() {
     }
   });
   setHTML(svg, html);
+  const eu = ladoDoUsuario();
+  setHTML($('#graphDots'), (state.momentos || []).map((x, k) => {
+    const m = game.moves[x.ply];
+    const y = Math.min(93, Math.max(7, 100 - winPct(game.positions[x.ply + 1].eval)));
+    const titulo = `${CATS[x.tipo].label}: ${m.num}${m.color === 'w' ? '.' : '...'} ${fmt(m.san)}`;
+    return `<button type="button" class="graph-dot ${x.cor === eu ? 'eu' : 'adv'}${state.review && state.review.idx === k ? ' ativo' : ''}"
+      data-momento="${k}" style="left:${(x.ply + 1) / W * 100}%;top:${y.toFixed(1)}%" title="${esc(titulo)}"></button>`;
+  }).join(''));
   cursor.style.display = '';
   cursor.style.left = (state.cur / W * 100) + '%';
 }
@@ -474,9 +525,62 @@ let playTimer = null;
 function go(i) {
   if (!state.game) return;
   const n = Math.max(0, Math.min(state.game.moves.length, i));
-  if (n === state.cur) return;
+  const revisando = !!state.review;
+  state.review = null;   // qualquer navegação comum sai da revisão
+  if (n === state.cur && !revisando) return;
   state.cur = n;
   render(true);
+}
+
+/* ------------------------------------------------------------------ */
+/* Revisão por momentos-chave                                          */
+/* ------------------------------------------------------------------ */
+function momentoAtual() {
+  if (!state.review || !state.game || !state.momentos) return null;
+  const x = state.momentos[state.review.idx];
+  if (!x) return null;
+  const g = state.game;
+  return { ...x, k: state.review.idx, n: state.momentos.length, m: g.moves[x.ply], P: g.positions[x.ply], Q: g.positions[x.ply + 1] };
+}
+
+// Qual lado é "você": a conta do Chess.com nos nomes do PGN; senão, quem está embaixo no tabuleiro.
+function ladoDoUsuario() {
+  const h = state.game ? state.game.headers : {};
+  const eu = (localStorage.getItem('ccUser') || '').toLowerCase();
+  if (eu && (h.White || '').toLowerCase() === eu) return 'w';
+  if (eu && (h.Black || '').toLowerCase() === eu) return 'b';
+  return state.flipped ? 'b' : 'w';
+}
+
+const tagQuem = cor => (cor === ladoDoUsuario()
+  ? '<span class="rv-quem eu">Seu lance</span>' : '<span class="rv-quem adv">Adversário</span>');
+const evTxt = ev => fmtEval(ev).replace('.', ',');
+
+function irMomento(k) {
+  const lista = state.momentos;
+  if (!state.game || !lista || !lista.length) return;
+  stopPlay();
+  const idx = Math.max(0, Math.min(lista.length - 1, k));
+  state.review = { idx };
+  state.cur = lista[idx].ply;   // posição de antes do lance
+  render(true);
+  if (window.innerWidth < 980) $('#reviewBar').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function sairRevisao() {
+  const rv = momentoAtual();
+  state.review = null;
+  if (rv) state.cur = rv.ply + 1;   // fica no lance, já jogado, com o comentário normal
+  render(true);
+}
+
+function renderReviewBar() {
+  const rv = momentoAtual();
+  $('#reviewBar').hidden = !rv;
+  if (!rv) return;
+  setHTML($('#rvPos'), `Momento <b>${rv.k + 1}</b> de ${rv.n}${tagQuem(rv.cor)}`);
+  $('#rvPrev').disabled = rv.k === 0;
+  $('#rvNext').textContent = rv.k === rv.n - 1 ? 'Concluir' : 'Próximo';
 }
 
 function stopPlay() {
@@ -502,21 +606,36 @@ $('#btnNext').onclick = nav(() => go(state.cur + 1));
 $('#btnLast').onclick = nav(() => go(Infinity));
 $('#btnPlay').onclick = togglePlay;
 $('#btnFlip').onclick = () => { state.flipped = !state.flipped; render(false); };
+$('#rvPrev').onclick = () => irMomento(state.review ? state.review.idx - 1 : 0);
+$('#rvNext').onclick = () => {
+  const rv = momentoAtual();
+  if (rv && rv.k === rv.n - 1) sairRevisao(); else irMomento(state.review ? state.review.idx + 1 : 0);
+};
+$('#rvExit').onclick = sairRevisao;
+$('#summary').addEventListener('click', e => { if (e.target.closest('[data-review]')) irMomento(0); });
 $('#btnAnalyze').onclick = () => loadAndAnalyze();
 $('#moves').onclick = e => { const el = e.target.closest('.mv[data-i]'); if (el) { stopPlay(); go(+el.dataset.i); } };
 $('#notation').onchange = e => { state.pt = e.target.value === 'pt'; buildMoves(); commentKey = ''; render(false); };
 $('#level').onchange = () => { localStorage.setItem('level', $('#level').value); if (state.game) runAnalysis(); };
 $('#graphWrap').onclick = e => {
   if (!state.game) return;
+  const dot = e.target.closest('[data-momento]');
+  if (dot) { irMomento(+dot.dataset.momento); return; }
   const rect = e.currentTarget.getBoundingClientRect();
   stopPlay();
   go(Math.round((e.clientX - rect.left) / rect.width * (state.game.positions.length - 1)));
 };
 
 document.addEventListener('keydown', e => {
-  if (e.target.closest('textarea, select, input')) return;
+  if (e.target.closest('textarea, select, input, dialog')) return;
   if (!$('#analysisView').classList.contains('active')) return;
   const k = e.key;
+  if (state.review && ['ArrowLeft', 'ArrowRight', 'Escape'].includes(k)) {
+    e.preventDefault();
+    if (k === 'Escape') sairRevisao();
+    else irMomento(state.review.idx + (k === 'ArrowRight' ? 1 : -1));
+    return;
+  }
   if (k === 'ArrowLeft') { stopPlay(); go(state.cur - 1); }
   else if (k === 'ArrowRight') { stopPlay(); go(state.cur + 1); }
   else if (k === 'Home') { stopPlay(); go(0); }

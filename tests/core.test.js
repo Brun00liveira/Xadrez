@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   parseGame, applyAnalysis, explainMove, playerAccuracy, winPct, gameHash, fenKey, gameSummary, serializeAnalysis,
+  momentosChave,
 } from '../core.js';
 
 // Monta uma "análise" sintética: uma avaliação (do ponto de vista das brancas) e o melhor lance por posição.
@@ -105,4 +106,50 @@ test('resumo e serialização fazem ida e volta sem perder a classificação', (
   const g2 = parseGame(MATE_PASTOR);
   assert.ok(applyAnalysis(g2, JSON.parse(JSON.stringify(serializeAnalysis(g)))));
   assert.deepEqual(g2.moves.map(m => m.cls), g.moves.map(m => m.cls));
+});
+
+/* ------------------------------------------------------------------ */
+/* Momentos-chave                                                      */
+/* ------------------------------------------------------------------ */
+test('momentos-chave: no mate do pastor, o Nf6?? está entre eles', () => {
+  const g = analisar(MATE_PASTOR, evalsPastor());
+  const mom = momentosChave(g);
+  assert.ok(mom.some(x => x.ply === 5 && x.tipo === 'capivarada' && x.cor === 'b'));
+  assert.equal(mom.find(x => x.ply === 5).delta, 50, 'de 50% para 100% das brancas');
+  assert.ok(!mom.some(x => x.ply === 6), 'o mate em si não muda nada (já era mate)');
+});
+
+// Partida em que a avaliação balança várias vezes: 9 lances, um salto grande a cada lance ímpar.
+const GANGORRA = '1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O';
+const BEST_GANGORRA = ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1b5', 'a7a6', 'b5a4', 'g8f6', 'e1g1', 'f8e7'];
+
+test('momentos-chave: ordem cronológica, nunca mais que max, completa até o mínimo com saltos', () => {
+  // cp por posição: os lances das pretas (ímpares) jogam fora a vantagem, os das brancas devolvem
+  const cps = [0, 0, 400, -400, 400, -400, 400, -400, 400, 0];
+  const g = analisar(GANGORRA, cps.map((cp, i) => [{ cp }, BEST_GANGORRA[i]]));
+  const mom = momentosChave(g, { max: 5 });
+  assert.ok(mom.length <= 5 && mom.length >= 3);
+  assert.deepEqual(mom.map(x => x.ply), [...mom.map(x => x.ply)].sort((a, b) => a - b), 'ordem cronológica');
+  assert.equal(momentosChave(g, { max: 2 }).length, 2);
+  assert.equal(momentosChave(g, { max: 0 }).length, 0);
+  for (const x of mom) assert.ok(x.delta > 0 && typeof x.motivo === 'string');
+
+  // só saltos (sem classe marcante): completa até o mínimo e para
+  // (todos jogam o melhor lance; a posição 7 vale +2: dois saltos de ~17 pontos, nenhum lance marcante)
+  const g2 = analisar(GANGORRA, [0, 0, 0, 0, 0, 0, 0, 200, 0, 0].map((cp, i) => [{ cp }, BEST_GANGORRA[i]]));
+  assert.deepEqual(momentosChave(g2, { min: 3 }).map(x => [x.ply, x.motivo]),
+    [[6, 'Grande mudança na avaliação'], [7, 'Grande mudança na avaliação']], 'só os saltos que existem');
+  assert.deepEqual(momentosChave(g2, { min: 1 }).length, 1, 'com mínimo 1, só o maior');
+});
+
+test('momentos-chave: partida sem saltos dá [] e lance forçado nunca entra', () => {
+  const morna = analisar(GANGORRA, BEST_GANGORRA.map(b => [{ cp: 20 }, b]));
+  assert.deepEqual(momentosChave(morna), []);
+
+  // lance forçado (única saída do xeque) com salto enorme: não entra
+  const g = analisar('1. e4 f5 2. Qh5+ g6', [
+    [{ cp: 30 }, 'e2e4'], [{ cp: 30 }, 'e7e5'], [{ cp: 300 }, 'd1h5'], [{ cp: 300 }, 'g7g6'], [{ cp: -500 }, 'h5g6'],
+  ]);
+  assert.equal(g.moves[3].cls, 'forcado');
+  assert.ok(!momentosChave(g).some(x => x.ply === 3));
 });

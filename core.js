@@ -791,6 +791,37 @@ export async function analyzeGame(game, levelKey, {
   return true;
 }
 
+/* ------------------------------------------------------------------ */
+/* Momentos-chave: os poucos lances que decidiram a partida            */
+/* ------------------------------------------------------------------ */
+export const CLASSES_CHAVE = new Set(['capivarada', 'erro', 'perdida', 'brilhante', 'otima']);
+export const SALTO_MINIMO = 8;   // pontos de % de vitória para um lance comum contar como "salto"
+
+// Lances que decidiram a partida, em ordem cronológica: [{ ply, cor, tipo, delta, motivo }].
+//   delta = |% de vitória das brancas depois - antes| (0 a 100)
+// Entram os lances com classe marcante (erros graves, brilhantes, ótimos) e, se faltar para
+// chegar a `min`, os maiores saltos. Sobrando mais de `max`, ficam os de maior delta.
+// Lance forçado nunca entra; partida sem nenhum salto devolve [].
+export function momentosChave(game, { max = 5, min = 3 } = {}) {
+  const todos = [];
+  game.moves.forEach((m, i) => {
+    const P = game.positions[i], Q = game.positions[i + 1];
+    if (!m.cls || m.cls === 'forcado' || !P.eval || !Q.eval) return;
+    const delta = Math.abs(winPct(Q.eval) - winPct(P.eval));
+    todos.push({ ply: i, cor: m.color, tipo: m.cls, delta: +delta.toFixed(1), marcante: CLASSES_CHAVE.has(m.cls) });
+  });
+  const escolhidos = todos.filter(x => x.marcante);
+  const saltos = todos.filter(x => !x.marcante && x.delta >= SALTO_MINIMO).sort((a, b) => b.delta - a.delta);
+  while (escolhidos.length < min && saltos.length) escolhidos.push(saltos.shift());
+  return escolhidos
+    .sort((a, b) => b.delta - a.delta || a.ply - b.ply)
+    .slice(0, Math.max(0, max))
+    .sort((a, b) => a.ply - b.ply)
+    .map(({ ply, cor, tipo, delta, marcante }) => ({
+      ply, cor, tipo, delta, motivo: marcante ? CATS[tipo].label : 'Grande mudança na avaliação',
+    }));
+}
+
 // Resumo por cor (precisão e quantos lances de cada categoria), para listas e estatísticas.
 export function gameSummary(game) {
   const out = {};

@@ -37,6 +37,12 @@
 <main class="layout view active" id="analysisView">
   <!-- ============ Coluna do tabuleiro ============ -->
   <section class="board-col">
+    <div class="review-bar" id="reviewBar" hidden>
+      <span class="rv-pos" id="rvPos"></span>
+      <button class="btn ghost small-btn" id="rvPrev" type="button" title="Momento anterior (←)">Anterior</button>
+      <button class="btn primary small-btn" id="rvNext" type="button" title="Próximo momento (→)">Próximo</button>
+      <button class="btn ghost small-btn" id="rvExit" type="button" title="Sair da revisão (Esc)">Sair</button>
+    </div>
     <div class="card comment" id="comment"></div>
     <div class="player" id="playerTop"></div>
 
@@ -80,6 +86,7 @@
     <div class="graph-wrap" id="graphWrap" title="Clique para ir ao lance">
       <svg id="graph" preserveAspectRatio="none"></svg>
       <div class="graph-cursor" id="graphCursor"></div>
+      <div class="graph-dots" id="graphDots"></div>
     </div>
   </section>
 
