@@ -123,7 +123,11 @@ export const som = {
 //   fen()        posição atual        virado()   tabuleiro girado?
 //   ativo()      pode mexer agora?    aoMover(uci)  lance escolhido (o chamador decide o que fazer)
 //   pecaEl(sq)   elemento da peça na casa (para arrastar; sem ele, só clique)
-export function ligarMovimento(board, { fen, virado = () => false, ativo = () => true, aoMover, pecaEl = () => null }) {
+//   ladoErrado(sq)  tocou numa peça de quem não tem a vez; true = o chamador mudou a posição
+//                   (a análise volta um lance, para testar outro lance no lugar do que foi jogado)
+export function ligarMovimento(board, {
+  fen, virado = () => false, ativo = () => true, aoMover, pecaEl = () => null, ladoErrado = () => false,
+}) {
   const marcas = document.createElement('div');
   marcas.className = 'mov-marcas';
   const toque = document.createElement('div');
@@ -202,7 +206,8 @@ export function ligarMovimento(board, { fen, virado = () => false, ativo = () =>
     if (!sq) return;
     e.preventDefault();
     if (sel && sq !== sel && alvos.some(a => a.to === sq)) return concluir(sel, sq, null);   // clique no destino
-    const p = pecaEm(sq);
+    let p = pecaEm(sq);
+    if (p && p.color !== fen().split(' ')[1] && ladoErrado(sq)) p = pecaEm(sq);   // a posição mudou
     if (!p || p.color !== fen().split(' ')[1]) return selecionar(null);
     const jaSel = sel === sq;
     selecionar(sq);

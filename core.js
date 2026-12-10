@@ -212,18 +212,33 @@ function phaseOf(fen, num) {
   return mat <= 26 ? 'final' : 'meio';
 }
 
-function tryPlay(tokens, mode, startFen) {
-  let g;
-  try { g = startFen ? new Chess(startFen) : new Chess(); }
-  catch { return { ok: false, idx: 0, token: '[FEN]' }; }
-
-  const snap = () => ({
+// Foto da posição atual de um Chess (o formato de game.positions[i]).
+function snapOf(g) {
+  return {
     fen: g.fen(),
     stm: g.turn(),
     legal: g.moves().length,
     result: g.isCheckmate() ? (g.turn() === 'w' ? 'b' : 'w')
           : g.isDraw() ? 'draw' : null,
-  });
+  };
+}
+
+// Lance do chess.js no formato de game.moves[i].
+function moveOf(mv) {
+  const num = +mv.before.split(' ')[5];
+  return {
+    san: mv.san, lan: mv.lan, from: mv.from, to: mv.to, color: mv.color,
+    piece: mv.piece, captured: mv.captured || null, promotion: mv.promotion || null,
+    num, phase: phaseOf(mv.before, num), clock: null,
+  };
+}
+
+function tryPlay(tokens, mode, startFen) {
+  let g;
+  try { g = startFen ? new Chess(startFen) : new Chess(); }
+  catch { return { ok: false, idx: 0, token: '[FEN]' }; }
+
+  const snap = () => snapOf(g);
 
   const positions = [snap()];
   const moves = [];
@@ -236,15 +251,40 @@ function tryPlay(tokens, mode, startFen) {
     let mv;
     try { mv = g.move(tok); } catch { mv = null; }
     if (!mv) return { ok: false, idx: i, token: tokens[i], fullmove: +g.fen().split(' ')[5], color: g.turn() };
-    const num = +mv.before.split(' ')[5];
-    moves.push({
-      san: mv.san, lan: mv.lan, from: mv.from, to: mv.to, color: mv.color,
-      piece: mv.piece, captured: mv.captured || null, promotion: mv.promotion || null,
-      num, phase: phaseOf(mv.before, num), clock: null,
-    });
+    moves.push(moveOf(mv));
     positions.push(snap());
   }
   return { ok: true, positions, moves };
+}
+
+/* ------------------------------------------------------------------ */
+/* Variantes: "e se eu tivesse jogado outro lance?"                    */
+/* ------------------------------------------------------------------ */
+// Uma variante tem o mesmo formato de uma partida (positions, moves, headers), então
+// analyzeGame, classify e explainMove funcionam nela. A partida original não é tocada:
+// a primeira posição é uma cópia (com a avaliação que já tinha).
+//   base: índice da posição da partida de onde a variante sai · cur: posição mostrada
+export function criarVariante(game, ply, uci) {
+  const P = game.positions[ply];
+  if (!P) return null;
+  const v = { base: ply, headers: game.headers, startFen: P.fen, positions: [{ ...P }], moves: [], cur: 0 };
+  return adicionarLance(v, 0, uci) ? v : null;
+}
+
+// Joga `uci` a partir da posição idx da variante (o que vinha depois de idx é descartado).
+export function adicionarLance(v, idx, uci) {
+  const P = v.positions[idx];
+  if (!P || typeof uci !== 'string') return false;
+  const g = new Chess(P.fen);
+  let mv;
+  try { mv = g.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] }); } catch { return false; }
+  if (!mv) return false;
+  v.moves.length = idx;
+  v.positions.length = idx + 1;
+  v.moves.push(moveOf(mv));
+  v.positions.push(snapOf(g));
+  v.cur = idx + 1;
+  return true;
 }
 
 export function parseGame(text) {
@@ -745,9 +785,10 @@ async function loadServer(game, minRank) {
 //   isAlive        () => bool; false interrompe (padrão: o token de jobs)
 //   positionCache  { get(chave, rank), set(chave, rank, dados) } para posições repetidas entre partidas
 //   cacheMaxPly    só usa o cache de posições até este lance (aberturas se repetem; o meio-jogo quase nunca)
+//   skipEvaluated  não reavalia posições que já têm avaliação e linhas (variantes)
 export async function analyzeGame(game, levelKey, {
   token, onStep = () => {}, useSaved = true, engine: ownEngine = null,
-  isAlive = () => jobs.alive(token), positionCache = null, cacheMaxPly = 24,
+  isAlive = () => jobs.alive(token), positionCache = null, cacheMaxPly = 24, skipEvaluated = false,
 } = {}) {
   const level = LEVELS[levelKey] || LEVELS.rapida;
   const N = game.positions.length;
@@ -765,6 +806,11 @@ export async function analyzeGame(game, levelKey, {
   for (let i = 0; i < N; i++) {
     if (!isAlive()) return false;
     const P = game.positions[i];
+    if (skipEvaluated && P.eval && (P.result || (P.lines && P.lines.length))) {
+      if (i > 0) classify(game, i - 1);   // variante: só o que ainda não foi avaliado vai ao motor
+      onStep(i + 1, N, false);
+      continue;
+    }
     if (P.result) {
       P.eval = { result: P.result };
       P.best = null; P.second = null; P.pv = []; P.lines = [];

@@ -1,18 +1,19 @@
 import {
   Chess, CATS, ORDER, pieceImg, badge, esc, fmtSan, parseGame, winPct, fmtEval, pvToSan,
   playerAccuracy, analyzeGame, jobs, ccFetch, ccArchivesUrl, ccSide, ccOutcome, CC_TIME, ENGINE, explainMove,
-  loadServerIndex, fetchServerGame, auth, api, momentosChave,
+  loadServerIndex, fetchServerGame, auth, api, momentosChave, criarVariante, adicionarLance,
 } from './core.js';
 import { initStats, showStats, carregarEstatisticas } from './stats.js';
 import { initConta } from './conta.js';
 import { initTreino, showTreino, atualizarContador } from './treino.js';
-import { som, tipoDeSom } from './tabuleiro.js';
+import { som, tipoDeSom, ligarMovimento } from './tabuleiro.js';
 
 const $ = s => document.querySelector(s);
 
 // momentos: momentosChave() da partida (calculado quando a análise termina)
 // review: { idx } quando o modo "Revisar momentos-chave" está ligado
-const state = { game: null, cur: 0, flipped: false, pt: true, token: 0, analyzing: false, momentos: null, review: null };
+// var: variante sendo testada (criarVariante do core.js), ou null
+const state = { game: null, cur: 0, flipped: false, pt: true, token: 0, analyzing: false, momentos: null, review: null, var: null };
 const fmt = san => fmtSan(san, state.pt);
 
 /* ------------------------------------------------------------------ */
@@ -46,6 +47,7 @@ async function runAnalysis() {
     state.analyzing = false;
     setStatus('Análise concluída.', 1, 'done');
     render(false);
+    if (state.var && state.var.esperando) avaliarVariante();
   } catch (e) {
     if (jobs.alive(token)) { state.analyzing = false; setStatus('Erro: ' + e.message, 0, 'error'); }
   }
@@ -59,6 +61,7 @@ function loadAndAnalyze(startPly = 0) {
   state.game = game;
   state.momentos = null;
   state.review = null;
+  state.var = null;
   state.cur = Math.min(startPly, game.moves.length);
   state.pt = game.mode === 'pt';
   $('#notation').value = state.pt ? 'pt' : 'en';
@@ -103,6 +106,10 @@ function render(scroll = true, animate = true) {
   const g = state.game;
   if (g && !state.analyzing && !state.momentos && g.positions.every(p => p.eval)) state.momentos = momentosChave(g);
   renderReviewBar();
+  renderVariante();
+  const { g: gv, cur: cv } = vista();
+  const fen = gv ? gv.positions[cv].fen : '';
+  if (fen !== ui.fenMostrada) { ui.fenMostrada = fen; movimento.limpar(); }   // posição mudou: desmarca a peça
   renderBoard(animate);
   renderEval();
   renderPlayers();
@@ -116,7 +123,7 @@ function render(scroll = true, animate = true) {
 /* ------------------------------------------------------------------ */
 /* Tabuleiro animado                                                   */
 /* ------------------------------------------------------------------ */
-const ui = { pieces: [], squaresKey: '', badgeKey: '', arrowKey: '' };
+const ui = { pieces: [], squaresKey: '', badgeKey: '', arrowKey: '', varKey: '' };
 
 function sqXY(sq) {
   const f = sq.charCodeAt(0) - 97, r = +sq[1] - 1;
@@ -126,11 +133,11 @@ const translate = sq => { const [x, y] = sqXY(sq); return `translate(${x * 100}%
 const dist = (a, b) => Math.hypot(a.charCodeAt(0) - b.charCodeAt(0), a[1] - b[1]);
 
 function renderBoard(animate) {
-  const game = state.game;
-  const fen = game ? game.positions[state.cur].fen : new Chess().fen();
+  const { g: game, cur } = vista();
+  const fen = game ? game.positions[cur].fen : new Chess().fen();
   const rv = momentoAtual();
   // revisão: a posição é a de ANTES do lance do momento; as casas marcadas são as desse lance
-  const last = rv ? rv.m : game && state.cur > 0 ? game.moves[state.cur - 1] : null;
+  const last = rv ? rv.m : game && cur > 0 ? game.moves[cur - 1] : null;
 
   const tint = last ? (last.cls ? CATS[last.cls].color : '#f2cf5b') : '';
   const sKey = `${state.flipped}|${last ? last.from + last.to : ''}|${tint}`;
@@ -156,7 +163,7 @@ function renderBoard(animate) {
   syncPieces(fen, animate);
 
   const slot = $('#badgeSlot');
-  const bKey = last && last.cls && !rv ? `${state.cur}|${last.cls}|${state.flipped}` : '';
+  const bKey = last && last.cls && !rv ? `${cur}|${last.cls}|${state.flipped}` : '';
   if (bKey !== ui.badgeKey) {
     ui.badgeKey = bKey;
     slot.innerHTML = bKey ? badge(last.cls) : '';
@@ -171,12 +178,12 @@ function renderBoard(animate) {
     if (rv.P.best && rv.P.best !== rv.m.lan) best = rv.P.best;
   } else {
     const showArrow = last && last.cls && last.bestSan && !['melhor', 'otima', 'brilhante', 'forcado'].includes(last.cls);
-    best = showArrow ? game.positions[state.cur - 1].best : null;
+    best = showArrow ? game.positions[cur - 1].best : null;
     const isBad = last && ['imprecisao', 'erro', 'perdida', 'capivarada'].includes(last.cls);
-    const why = isBad ? explainMove(game, state.cur - 1, state.pt) : null;
-    threat = why && why.threat && !game.positions[state.cur].result ? game.positions[state.cur].best : null;
+    const why = isBad ? explainMove(game, cur - 1, state.pt) : null;
+    threat = why && why.threat && !game.positions[cur].result ? game.positions[cur].best : null;
   }
-  const aKey = best || threat || played ? `${state.cur}|${best}|${threat}|${played}|${state.flipped}` : '';
+  const aKey = best || threat || played ? `${cur}|${best}|${threat}|${played}|${state.flipped}` : '';
   if (aKey !== ui.arrowKey) {
     ui.arrowKey = aKey;
     $('#arrows').innerHTML =
@@ -222,7 +229,7 @@ function syncPieces(fen, animate) {
   }
 
   if (!animate) layer.classList.add('instant');
-  for (const o of next) o.el.style.transform = translate(o.sq);
+  for (const o of next) if (!o.el.classList.contains('arrastando')) o.el.style.transform = translate(o.sq);   // não puxa a peça que está sendo arrastada
   if (!animate) { void layer.offsetWidth; layer.classList.remove('instant'); }
   ui.pieces = next;
 }
@@ -248,8 +255,8 @@ function arrowPath(from, to) {
 /* Avaliação, jogadores, comentário                                    */
 /* ------------------------------------------------------------------ */
 function renderEval() {
-  const game = state.game;
-  const ev = game ? game.positions[state.cur].eval : null;
+  const { g: game, cur } = vista();
+  const ev = game ? game.positions[cur].eval : null;
   const w = winPct(ev);
   $('#evalWhite').style.height = w + '%';
   $('#evalText').textContent = ev ? fmtEval(ev).replace('+', '') : '';
@@ -293,9 +300,9 @@ const TEXT = {
 
 let commentKey = '';
 function renderComment() {
-  const game = state.game;
+  const { g: game, cur } = vista();
   const box = $('#comment');
-  const key = game ? `${state.token}|${state.cur}|${game.moves[state.cur - 1]?.cls || ''}|${state.review ? state.review.idx : ''}` : 'none';
+  const key = game ? `${state.token}|${cur}|${game.moves[cur - 1]?.cls || ''}|${state.review ? state.review.idx : ''}|${state.var ? 'v' + state.var.base : ''}` : 'none';
   const anim = key !== commentKey;
   commentKey = key;
   const wrap = body => `<div class="inner${anim ? ' anim' : ''}">${body}</div>`;
@@ -322,18 +329,21 @@ function renderComment() {
     return;
   }
 
-  const P = game.positions[state.cur];
+  const P = game.positions[cur];
   const evHtml = P.eval ? `<span class="eval${winPct(P.eval) < 50 ? ' neg' : ''}">${fmtEval(P.eval)}</span>` : '';
 
-  if (state.cur === 0) {
+  if (cur === 0) {
     box.style.setProperty('--cat', '#3a4048');
     const line = P.pv && P.pv.length ? `<div class="bestline">Linha do motor<span class="pv">${pvToSan(P.fen, P.pv, state.pt)}</span></div>` : '';
-    setHTML(box, wrap(`<div class="head">Posição inicial ${evHtml}</div>
+    setHTML(box, wrap(state.var
+      ? `<div class="head">Início da variante ${evHtml}</div>
+        <div class="text">Posição da partida antes do lance ${game.positions[0].fen.split(' ')[5]}. Mova uma peça para testar outro caminho.</div>${line}`
+      : `<div class="head">Posição inicial ${evHtml}</div>
       <div class="text">Use ← → ou ▶ para percorrer a partida.</div>${line}`));
     return;
   }
 
-  const m = game.moves[state.cur - 1];
+  const m = game.moves[cur - 1];
   const label = `${m.num}${m.color === 'w' ? '.' : '...'} ${fmt(m.san)}`;
   if (!m.cls) {
     box.style.setProperty('--cat', '#3a4048');
@@ -341,9 +351,9 @@ function renderComment() {
     return;
   }
   box.style.setProperty('--cat', CATS[m.cls].color);
-  const prevP = game.positions[state.cur - 1];
+  const prevP = game.positions[cur - 1];
   // explicação do lance (material, tática, mate); sem ela, usa o texto genérico
-  const why = explainMove(game, state.cur - 1, state.pt);
+  const why = explainMove(game, cur - 1, state.pt);
   const extra = P.eval && P.eval.result && P.eval.result !== 'draw' ? ' Xeque-mate!' : '';
 
   let best = '';
@@ -362,15 +372,17 @@ function renderComment() {
 /* ------------------------------------------------------------------ */
 function renderLines() {
   const box = $('#lines');
-  const game = state.game;
-  const P = game ? game.positions[state.cur] : null;
+  const { g: game, cur } = vista();
+  const P = game ? game.positions[cur] : null;
   if (!P) { setHTML(box, '<div class="lines-empty">As melhores continuações aparecem aqui.</div>'); return; }
   if (P.result) {
     setHTML(box, `<div class="lines-empty">${P.result === 'draw' ? 'Empate: não há lances a analisar.' : 'Xeque-mate.'}</div>`);
     return;
   }
   if (!P.lines || !P.lines.length) {
-    setHTML(box, `<div class="lines-empty">${P.eval ? 'Sem linhas salvas para esta posição.' : 'Analisando esta posição…'}</div>`);
+    const esperando = state.var && state.var.esperando;
+    setHTML(box, `<div class="lines-empty">${P.eval ? 'Sem linhas salvas para esta posição.'
+      : esperando ? 'O motor avalia a variante assim que a análise da partida terminar.' : 'Analisando esta posição…'}</div>`);
     return;
   }
   const depth = P.lines[0].depth;
@@ -399,6 +411,7 @@ function buildMoves() {
     : `<div class="mv" data-i="${i + 1}"><span class="slot"><span class="dot-pending"></span></span><span>${fmt(game.moves[i].san)}</span></div>`;
   box.innerHTML = rows.map(r => `<div class="mrow"><div class="mnum">${r.num}.</div>${cell(r.w)}${cell(r.b)}</div>`).join('');
   moveCells = [...box.querySelectorAll('.mv[data-i]')];
+  ui.varKey = '';   // a lista foi remontada: a variante precisa voltar para ela
   moveCells.forEach(c => (c._cls = null));
 }
 
@@ -525,6 +538,15 @@ let playTimer = null;
 
 function go(i) {
   if (!state.game) return;
+  if (state.var) {   // dentro da variante, as setas andam por ela
+    const v = state.var;
+    const n = Math.max(0, Math.min(v.moves.length, i));
+    if (n === v.cur) return;
+    if (n === v.cur + 1) som.tocar(tipoDeSom(v.moves[n - 1], !!v.positions[n].result));
+    v.cur = n;
+    render(true);
+    return;
+  }
   const n = Math.max(0, Math.min(state.game.moves.length, i));
   const revisando = !!state.review;
   state.review = null;   // qualquer navegação comum sai da revisão
@@ -534,6 +556,117 @@ function go(i) {
   state.cur = n;
   render(true);
 }
+
+/* ------------------------------------------------------------------ */
+/* Variantes: mover uma peça fora da partida                           */
+/* ------------------------------------------------------------------ */
+// O que o tabuleiro mostra: a partida, ou a variante quando há uma.
+const vista = () => (state.var ? { g: state.var, cur: state.var.cur } : { g: state.game, cur: state.cur });
+const atual = () => (state.var ? state.var.cur : state.cur);
+
+// Lance feito no tabuleiro (arrastando ou clicando).
+function aoMoverNoTabuleiro(uci) {
+  const game = state.game;
+  if (!game || state.review) return;
+  stopPlay();
+  const v = state.var;
+  if (!v) {
+    const prox = game.moves[state.cur];
+    if (prox && prox.lan === uci) return go(state.cur + 1);   // é o lance da partida: só avança
+    const nova = criarVariante(game, state.cur, uci);
+    if (!nova) return render(false);
+    state.var = nova;
+  } else {
+    const prox = v.moves[v.cur];
+    if (prox && prox.lan === uci) return go(v.cur + 1);
+    // no início da variante, jogou o lance da própria partida: volta para ela
+    if (v.cur === 0 && game.moves[v.base]?.lan === uci) { sairVariante(false); return go(v.base + 1); }
+    if (!adicionarLance(v, v.cur, uci)) return render(false);
+  }
+  const { g, cur } = vista();
+  som.tocar(tipoDeSom(g.moves[cur - 1], !!g.positions[cur].result));
+  render(true);
+  avaliarVariante();
+}
+
+// O motor avalia as posições novas da variante (nível rápido). Nunca interrompe a análise da
+// partida: se ela estiver rodando, espera. As estatísticas em segundo plano pausam e retomam
+// quando você volta para aquela tela.
+async function avaliarVariante() {
+  const v = state.var;
+  if (!v || location.protocol === 'file:') return;
+  if (state.analyzing && jobs.alive(state.token)) { v.esperando = true; render(false); return; }
+  v.esperando = false;
+  const token = jobs.claim();
+  v.token = token;
+  v.avaliando = true;
+  render(false);
+  try {
+    await analyzeGame(v, 'rapida', {
+      token, useSaved: false, skipEvaluated: true,
+      onStep: () => { if (state.var === v && jobs.alive(token)) render(false); },
+    });
+  } catch (e) {
+    if (jobs.alive(token)) setStatus('Erro no motor: ' + e.message, 0, 'error');
+  }
+  if (v.token === token) v.avaliando = false;
+  if (state.var === v) render(false);
+  // a análise da partida tinha sido interrompida por outra tela? retoma
+  if (jobs.alive(token) && state.analyzing && !jobs.alive(state.token)) runAnalysis();
+}
+
+function sairVariante(desenhar = true) {
+  const v = state.var;
+  if (!v) return;
+  state.var = null;
+  if (v.avaliando && jobs.alive(v.token)) {
+    jobs.claim();   // para o motor
+    if (state.analyzing) runAnalysis();
+  }
+  movimento.limpar();
+  if (desenhar) render(true);
+}
+
+// Lista de lances: a variante aparece recuada, entre parênteses, logo depois do lance que ela troca.
+function renderVariante() {
+  const v = state.var;
+  const key = v ? `${v.base}|${v.cur}|${v.esperando}|${v.avaliando}|${state.pt}|${v.moves.map(m => m.lan + (m.cls || '')).join(',')}` : '';
+  if (key === ui.varKey) return;
+  ui.varKey = key;
+  $('#mvar')?.remove();
+  $('#varBar').hidden = !v;
+  if (!v) return;
+  const n = v.positions[0].fen.split(' ')[5], cor = v.positions[0].stm === 'w' ? 'brancas' : 'pretas';
+  const situacao = v.esperando ? ' · o motor entra quando a análise da partida terminar'
+    : v.avaliando ? ' · avaliando…' : '';
+  setHTML($('#varPos'), `<span class="rv-quem var">Variante</span> a partir do lance ${n} das ${cor}${situacao}`);
+  const lances = v.moves.map((m, i) => {
+    const num = m.color === 'w' ? `${m.num}. ` : i === 0 ? `${m.num}... ` : '';
+    return `<span class="vmv${v.cur === i + 1 ? ' cur' : ''}" data-v="${i + 1}">${num}${m.cls ? badge(m.cls) : ''}${fmt(m.san)}</span>`;
+  }).join(' ');
+  const html = `<div class="mvar" id="mvar"><span class="mvar-par">(</span>${lances}<span class="mvar-par">)</span>
+    <button type="button" class="mvar-sair" data-sair-variante title="Voltar à partida (Esc)">voltar à partida</button></div>`;
+  const linha = moveCells[v.base]?.closest('.mrow');
+  if (linha) linha.insertAdjacentHTML('afterend', html);
+  else $('#moves').insertAdjacentHTML('beforeend', html);
+}
+
+// Arrastar e clicar no tabuleiro da análise (camada de tabuleiro.js).
+const movimento = ligarMovimento($('#board'), {
+  fen: () => { const { g, cur } = vista(); return g ? g.positions[cur].fen : new Chess().fen(); },
+  virado: () => state.flipped,
+  ativo: () => !!state.game && !state.review,
+  aoMover: aoMoverNoTabuleiro,
+  pecaEl: sq => ui.pieces.find(o => o.sq === sq)?.el || null,
+  // tocou numa peça de quem acabou de jogar: volta um lance, para jogar outro no lugar
+  ladoErrado: () => {
+    const { g, cur } = vista();
+    if (!g || cur === 0) return false;
+    stopPlay();
+    go(atual() - 1);
+    return true;
+  },
+});
 
 /* ------------------------------------------------------------------ */
 /* Revisão por momentos-chave                                          */
@@ -563,6 +696,7 @@ function irMomento(k) {
   const lista = state.momentos;
   if (!state.game || !lista || !lista.length) return;
   stopPlay();
+  sairVariante(false);
   const idx = Math.max(0, Math.min(lista.length - 1, k));
   state.review = { idx };
   state.cur = lista[idx].ply;   // posição de antes do lance
@@ -593,6 +727,7 @@ function stopPlay() {
 
 function togglePlay() {
   if (!state.game) return;
+  sairVariante(false);
   if (playTimer) { stopPlay(); return; }
   if (state.cur >= state.game.moves.length) go(0);
   $('#btnPlay').classList.add('playing');
@@ -604,11 +739,11 @@ function togglePlay() {
 
 const nav = fn => () => { stopPlay(); fn(); };
 $('#btnFirst').onclick = nav(() => go(0));
-$('#btnPrev').onclick = nav(() => go(state.cur - 1));
-$('#btnNext').onclick = nav(() => go(state.cur + 1));
+$('#btnPrev').onclick = nav(() => go(atual() - 1));
+$('#btnNext').onclick = nav(() => go(atual() + 1));
 $('#btnLast').onclick = nav(() => go(Infinity));
 $('#btnPlay').onclick = togglePlay;
-$('#btnFlip').onclick = () => { state.flipped = !state.flipped; render(false); };
+$('#btnFlip').onclick = () => { state.flipped = !state.flipped; render(false); movimento.redesenhar(); };
 function mostrarSom() {
   const ligado = som.ligado();
   const b = $('#btnSom');
@@ -624,15 +759,23 @@ $('#rvNext').onclick = () => {
   if (rv && rv.k === rv.n - 1) sairRevisao(); else irMomento(state.review ? state.review.idx + 1 : 0);
 };
 $('#rvExit').onclick = sairRevisao;
+$('#varSair').onclick = () => sairVariante();
 $('#summary').addEventListener('click', e => { if (e.target.closest('[data-review]')) irMomento(0); });
 $('#btnAnalyze').onclick = () => loadAndAnalyze();
-$('#moves').onclick = e => { const el = e.target.closest('.mv[data-i]'); if (el) { stopPlay(); go(+el.dataset.i); } };
+$('#moves').onclick = e => {
+  const v = e.target.closest('.vmv[data-v]');
+  if (v && state.var) { stopPlay(); state.var.cur = +v.dataset.v; render(true); return; }
+  if (e.target.closest('[data-sair-variante]')) { sairVariante(); return; }
+  const el = e.target.closest('.mv[data-i]');
+  if (el) { stopPlay(); sairVariante(false); go(+el.dataset.i); }
+};
 $('#notation').onchange = e => { state.pt = e.target.value === 'pt'; buildMoves(); commentKey = ''; render(false); };
 $('#level').onchange = () => { localStorage.setItem('level', $('#level').value); if (state.game) runAnalysis(); };
 $('#graphWrap').onclick = e => {
   if (!state.game) return;
   const dot = e.target.closest('[data-momento]');
   if (dot) { irMomento(+dot.dataset.momento); return; }
+  sairVariante(false);
   const rect = e.currentTarget.getBoundingClientRect();
   stopPlay();
   go(Math.round((e.clientX - rect.left) / rect.width * (state.game.positions.length - 1)));
@@ -648,12 +791,13 @@ document.addEventListener('keydown', e => {
     else irMomento(state.review.idx + (k === 'ArrowRight' ? 1 : -1));
     return;
   }
-  if (k === 'ArrowLeft') { stopPlay(); go(state.cur - 1); }
-  else if (k === 'ArrowRight') { stopPlay(); go(state.cur + 1); }
+  if (state.var && k === 'Escape') { e.preventDefault(); sairVariante(); return; }
+  if (k === 'ArrowLeft') { stopPlay(); go(atual() - 1); }
+  else if (k === 'ArrowRight') { stopPlay(); go(atual() + 1); }
   else if (k === 'Home') { stopPlay(); go(0); }
   else if (k === 'End') { stopPlay(); go(Infinity); }
   else if (k === ' ') togglePlay();
-  else if (k === 'f' || k === 'F') { state.flipped = !state.flipped; render(false); }
+  else if (k === 'f' || k === 'F') { state.flipped = !state.flipped; render(false); movimento.redesenhar(); }
   else return;
   e.preventDefault();
 });

@@ -12,7 +12,7 @@ para todas.
 |---|---|---|---|
 | 1 | ⭐ Puzzles com os seus erros (revisão espaçada) | `xadrez-puzzles` | **feito** |
 | 2 | ⭐ Revisão por momentos-chave | `xadrez-momentos-chave` | **feito** |
-| 4 | Tabuleiro interativo: arrastar, sons, variantes, jogar contra o Stockfish | `xadrez-tabuleiro-interativo` | fase 1 feita (arrastar, clicar, sons); faltam variantes (2) e jogar contra o Stockfish (3) |
+| 4 | Tabuleiro interativo: arrastar, sons, variantes, jogar contra o Stockfish | `xadrez-tabuleiro-interativo` | fases 1 e 2 feitas (arrastar, clicar, sons, variantes); falta jogar contra o Stockfish (3) |
 | 5 | Lances de teoria (📖) e saída da teoria | `xadrez-teoria-aberturas` | a fazer |
 | 6 | Mais táticas com nome (cravada, descoberto, sobrecarga, corredor) | `xadrez-taticas` | a fazer |
 | 7 | Estatísticas avançadas: relógio, conversão de vantagem, evolução | `xadrez-estatisticas-avancadas` | a fazer |

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   parseGame, applyAnalysis, explainMove, playerAccuracy, winPct, gameHash, fenKey, gameSummary, serializeAnalysis,
-  momentosChave,
+  momentosChave, criarVariante, adicionarLance, analyzeGame,
 } from '../core.js';
 
 // Monta uma "análise" sintética: uma avaliação (do ponto de vista das brancas) e o melhor lance por posição.
@@ -152,4 +152,61 @@ test('momentos-chave: partida sem saltos dá [] e lance forçado nunca entra', (
   ]);
   assert.equal(g.moves[3].cls, 'forcado');
   assert.ok(!momentosChave(g).some(x => x.ply === 3));
+});
+
+/* ------------------------------------------------------------------ */
+/* Variantes                                                           */
+/* ------------------------------------------------------------------ */
+test('variante: sai de um lance da partida sem alterar a partida original', () => {
+  const g = analisar(MATE_PASTOR, evalsPastor());
+  const antes = JSON.stringify({ moves: g.moves, positions: g.positions });
+  const v = criarVariante(g, 5, 'g7g6');                 // em vez de 3...Nf6??, 3...g6
+  assert.ok(v);
+  assert.equal(v.base, 5);
+  assert.equal(v.cur, 1);
+  assert.deepEqual(v.moves.map(m => m.san), ['g6']);
+  assert.equal(v.positions[0].fen, g.positions[5].fen);
+  assert.deepEqual(v.positions[0].eval, g.positions[5].eval, 'a posição de saída leva a avaliação que já tinha');
+  assert.ok(adicionarLance(v, 1, 'h5f3'));
+  assert.ok(adicionarLance(v, 2, 'g8f6'));
+  assert.deepEqual(v.moves.map(m => m.san), ['g6', 'Qf3', 'Nf6']);
+  assert.equal(v.moves[1].num, 4);
+
+  // voltar e jogar outro lance descarta o que vinha depois
+  assert.ok(adicionarLance(v, 1, 'h5e5'));
+  assert.deepEqual(v.moves.map(m => m.san), ['g6', 'Qxe5+']);
+  assert.equal(v.positions.length, 3);
+  assert.equal(v.cur, 2);
+
+  v.positions[0].eval = { cp: 999 };                     // mexer na cópia não mexe na partida
+  assert.equal(JSON.stringify({ moves: g.moves, positions: g.positions }), antes, 'game.moves e positions iguais');
+  assert.equal(g.moves.length, 7);
+});
+
+test('variante: lance ilegal não entra', () => {
+  const g = parseGame(MATE_PASTOR);
+  assert.equal(criarVariante(g, 0, 'e2e5'), null);
+  assert.equal(criarVariante(g, 99, 'e2e4'), null);
+  const v = criarVariante(g, 0, 'd2d4');
+  assert.equal(adicionarLance(v, 1, 'd4d5'), false, 'não é a vez das brancas');
+  assert.equal(adicionarLance(v, 1, 'zz'), false);
+  assert.deepEqual(v.moves.map(m => m.san), ['d4']);
+});
+
+test('variante: o motor avalia só as posições novas e o lance é classificado', async () => {
+  const g = analisar(MATE_PASTOR, evalsPastor());
+  const v = criarVariante(g, 5, 'd8e7');                 // 3...Qe7 também defende
+  const pedidos = [];
+  const motor = {
+    ready: Promise.resolve(),
+    analyze: async fen => {
+      pedidos.push(fen);
+      return { best: 'h5e5', lines: { 1: { depth: 12, cp: -10, mate: null, pv: ['h5e5'] } } };
+    },
+  };
+  assert.equal(await analyzeGame(v, 'rapida', { engine: motor, useSaved: false, skipEvaluated: true, isAlive: () => true }), true);
+  assert.deepEqual(pedidos, [v.positions[1].fen], 'a posição de saída já tinha avaliação');
+  assert.ok(v.moves[0].cls, 'classificado com as mesmas regras');
+  assert.equal(v.moves[0].bestSan, 'g6');
+  assert.equal(g.moves[5].cls, 'capivarada', 'a partida continua como era');
 });
