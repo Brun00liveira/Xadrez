@@ -10,7 +10,7 @@ import {
   listarPartidas, buscarAnalise, estatisticas, contaPorApelido, estadoDaFila,
   criarUsuario, usuarioPorEmail, usuarioPorId, trocarSenhaHash, salvarToken, usuarioDoToken,
   apagarToken, apagarTokensDoUsuario, contasDoUsuario, usuarioAcompanha, ligarConta, desligarConta,
-  partidaDoUsuario, ErroDeDados,
+  partidaDoUsuario, principalDoUsuario, definirPrincipal, ErroDeDados,
 } from './db.js';
 import {
   hashSenha, conferirSenha, conferirSenhaFalsa, novoToken, hashToken, tokenDoPedido, validarCadastro,
@@ -246,7 +246,10 @@ export function criarRoteador({
 
       if (m === 'GET' && id === 'eu' && !acao) {
         const u = exigirUsuario(req);
-        return json(res, 200, { usuario: { id: u.id, email: u.email, nome: u.nome }, contas: contasDoUsuario(db, u.id) });
+        return json(res, 200, {
+          usuario: { id: u.id, email: u.email, nome: u.nome },
+          contas: contasDoUsuario(db, u.id), principal: principalDoUsuario(db, u.id),
+        });
       }
       throw new ErroHttp(404, 'Rota não encontrada.');
     }
@@ -310,6 +313,12 @@ export function criarRoteador({
       db.prepare('UPDATE contas SET proxima_consulta = 0 WHERE id = ?').run(contaPorApelido(db, apelido).id);
       aoMudarContas();
       return json(res, 202, { ok: true });
+    }
+
+    if (recurso === 'contas' && m === 'POST' && id && acao === 'principal') {
+      const apelido = exigirApelido(id);
+      if (!definirPrincipal(db, u.id, apelido)) throw new ErroHttp(404, 'Você não acompanha esta conta.');
+      return json(res, 200, { principal: apelido });
     }
 
     // Página aberta: consulta agora todas as contas do usuário.

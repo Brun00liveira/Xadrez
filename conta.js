@@ -6,6 +6,7 @@ const $ = s => document.querySelector(s);
 let dialog, botao;
 let aba = 'entrar';
 let contas = [];
+let principal = null;
 
 export function initConta() {
   botao = $('#btnConta');
@@ -30,7 +31,9 @@ async function carregarEu() {
   const r = await api('auth/eu');
   if (!r.ok) return false;
   contas = r.dados.contas;
+  principal = r.dados.principal;
   auth.guardarUsuario(r.dados.usuario);
+  auth.guardarPrincipal(principal);   // se mudou, a página recarrega lista e estatísticas
   atualizarBotao();
   return true;
 }
@@ -97,7 +100,12 @@ function telaLogado() {
   const u = auth.usuario() || {};
   const sugestao = (localStorage.getItem('ccUser') || '').toLowerCase();
   const lista = contas.length
-    ? contas.map(a => `<li><span>${esc(a)}</span>
+    ? contas.map(a => `<li class="${a === principal ? 'principal' : ''}">
+        ${a === principal
+          ? '<span class="conta-estrela" title="Conta principal: a página abre com ela">★</span>'
+          : `<button type="button" class="conta-estrela vazia" data-principal="${esc(a)}" title="Tornar principal">☆</button>`}
+        <span class="conta-apelido">${esc(a)}</span>
+        ${a === principal ? '<span class="conta-tag">Principal</span>' : ''}
         <button type="button" class="conta-rem" data-remover="${esc(a)}" title="Parar de acompanhar">Remover</button></li>`).join('')
     : '<li class="muted">Nenhuma conta ainda. Adicione o seu usuário do Chess.com abaixo.</li>';
   return `${cabecalho('Minha conta')}
@@ -144,6 +152,14 @@ function ligarLogado() {
     });
   });
 
+  dialog.querySelectorAll('[data-principal]').forEach(b => b.addEventListener('click', async () => {
+    b.disabled = true;
+    const r = await api(`contas/${encodeURIComponent(b.dataset.principal)}/principal`, { method: 'POST' });
+    if (!r.ok) { b.disabled = false; return mostrarErro(dialog.querySelector('[data-erro="add"]'), r.dados?.erro || 'Não deu certo.'); }
+    await carregarEu();
+    render();
+  }));
+
   dialog.querySelectorAll('[data-remover]').forEach(b => b.addEventListener('click', async () => {
     if (!confirm(`Parar de acompanhar ${b.dataset.remover}?`)) return;
     b.disabled = true;
@@ -178,6 +194,7 @@ async function sair(rota) {
   await api(rota, { method: 'POST' });   // mesmo se falhar, apaga o token daqui
   auth.limpar();
   contas = [];
+  principal = null;
   aba = 'entrar';
   render();
 }

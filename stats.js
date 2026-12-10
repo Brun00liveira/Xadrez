@@ -41,8 +41,23 @@ export function initStats(c) {
 }
 
 export function showStats() {
+  if (S.pendente) { const u = S.pendente; S.pendente = null; carregarEstatisticas(u); return; }
   if (!$('#stUser').value) $('#stUser').value = localStorage.getItem('ccUser') || '';
   if (S.paused) { const t = jobs.claim(); S.token = t; engineLoop(t); }
+}
+
+// Conta principal: já deixa as estatísticas prontas. agora=false (há uma análise rodando na outra
+// tela): só guarda e gera quando a pessoa abrir "Minhas estatísticas", para não interromper a análise.
+export function carregarEstatisticas(user, { agora = true } = {}) {
+  if (!user) return;
+  $('#stUser').value = user;
+  if (S.user === user && (S.running || S.items.length)) {   // já é dessa conta
+    if (S.paused && agora) { const t = jobs.claim(); S.token = t; engineLoop(t); }
+    return;
+  }
+  if (!agora) { S.pendente = user; return; }
+  S.pendente = null;
+  generate();
 }
 
 function status(text, frac, kind) {

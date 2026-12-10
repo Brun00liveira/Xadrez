@@ -3,7 +3,7 @@ import {
   playerAccuracy, analyzeGame, jobs, ccFetch, ccArchivesUrl, ccSide, ccOutcome, CC_TIME, ENGINE, explainMove,
   loadServerIndex, fetchServerGame, auth, api,
 } from './core.js';
-import { initStats, showStats } from './stats.js';
+import { initStats, showStats, carregarEstatisticas } from './stats.js';
 import { initConta } from './conta.js';
 
 const $ = s => document.querySelector(s);
@@ -736,9 +736,23 @@ initStats({ openGame, topProgress, accColor, notationPt: () => state.pt });
 initConta();
 // Entrou, saiu ou mudou as contas: recarrega as análises do servidor (sem avisar das antigas).
 const recarregarServidor = () => { seenHashes = null; refreshServer(); };
-window.addEventListener('auth-mudou', recarregarServidor);
+window.addEventListener('auth-mudou', () => { if (!auth.token()) principalCarregada = null; recarregarServidor(); });
 window.addEventListener('contas-mudaram', recarregarServidor);
-refreshServer();
+
+// Conta principal: a página já abre com as partidas e as estatísticas dela.
+let principalCarregada = null;
+async function carregarPrincipal() {
+  const p = auth.token() ? auth.principal() : null;
+  if (!p || p === principalCarregada) return;
+  principalCarregada = p;
+  await refreshServer();   // antes, para as estatísticas aproveitarem as análises do servidor
+  $('#ccUser').value = p;
+  localStorage.setItem('ccUser', p);
+  $('#ccForm').requestSubmit();
+  carregarEstatisticas(p, { agora: !state.analyzing });
+}
+window.addEventListener('principal-mudou', carregarPrincipal);
+if (auth.token() && auth.principal()) carregarPrincipal(); else refreshServer();
 setInterval(refreshServer, 60000);
 buildMoves();
 render(false, false);

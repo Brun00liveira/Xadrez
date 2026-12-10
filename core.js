@@ -672,11 +672,19 @@ export const auth = {
   usuario() { try { return JSON.parse(LS.getItem('xaUsuario')); } catch { return null; } },
   // Só atualiza nome/e-mail guardados (sem avisar que o login mudou).
   guardarUsuario(usuario) { if (LS) LS.setItem('xaUsuario', JSON.stringify(usuario || null)); },
+  // Conta principal do Chess.com. guardarPrincipal avisa ("principal-mudou") só quando muda.
+  principal: () => (LS ? LS.getItem('xaPrincipal') : null),
+  guardarPrincipal(apelido) {
+    if (!LS || (apelido || null) === auth.principal()) return;
+    if (apelido) LS.setItem('xaPrincipal', apelido); else LS.removeItem('xaPrincipal');
+    if (IN_BROWSER) window.dispatchEvent(new CustomEvent('principal-mudou', { detail: apelido || null }));
+  },
   limpar() {
     if (!LS) return;
     const tinha = LS.getItem(TOKEN_KEY);
     LS.removeItem(TOKEN_KEY);
     LS.removeItem('xaUsuario');
+    LS.removeItem('xaPrincipal');
     if (tinha) avisarAuth();
   },
 };

@@ -610,7 +610,13 @@ select {
 .conta-quem { display: flex; flex-direction: column; padding: 10px 12px; margin-bottom: 14px; border-radius: 10px; background: var(--card-2); }
 .conta-quem span { font-size: 13px; overflow-wrap: anywhere; }
 .conta-lista { list-style: none; margin: 0 0 10px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.conta-lista li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-radius: 9px; background: #1a1c20; }
+.conta-lista li { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 9px; background: #1a1c20; border: 1px solid transparent; }
+.conta-lista li.principal { border-color: rgba(232,181,63,.35); background: linear-gradient(90deg, rgba(232,181,63,.08), #1a1c20 60%); }
+.conta-apelido { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.conta-estrela { width: 26px; height: 26px; display: grid; place-items: center; border-radius: 7px; font-size: 16px; color: #e8b53f; flex-shrink: 0; }
+button.conta-estrela { border: 0; background: none; cursor: pointer; color: var(--muted); transition: color .15s, background .15s; }
+button.conta-estrela:hover { color: #e8b53f; background: rgba(232,181,63,.12); }
+.conta-tag { font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: #e8b53f; }
 .conta-lista li.muted { font-size: 13px; }
 .conta-rem { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 12.5px; font-weight: 650; padding: 4px 8px; border-radius: 7px; }
 .conta-rem:hover { color: #f08a8a; background: rgba(207,54,54,.1); }

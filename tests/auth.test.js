@@ -6,7 +6,9 @@ import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { parseGame, gameHash } from '../core.js';
-import { abrirBanco, salvarPartida, salvarAnalise, sincronizarContasDoConfig } from '../servidor/db.js';
+import fs from 'fs';
+import os from 'os';
+import { abrirBanco, salvarPartida, salvarAnalise, sincronizarContasDoConfig, garantirConta } from '../servidor/db.js';
 import {
   hashSenha, conferirSenha, novoToken, hashToken, tokenDoPedido, validarCadastro, Limitador, TOKEN_RE,
 } from '../servidor/auth.js';
@@ -127,7 +129,7 @@ test('cadastro, login, eu, sair: o banco nunca guarda senha nem token', async ()
 
     const eu = await s.pedir('/api/auth/eu', { token });
     assert.equal(eu.status, 200);
-    assert.deepEqual(eu.corpo, { usuario: { id: u.id, email: 'bruno@exemplo.com', nome: 'Fulano' }, contas: [] });
+    assert.deepEqual(eu.corpo, { usuario: { id: u.id, email: 'bruno@exemplo.com', nome: 'Fulano' }, contas: [], principal: null });
 
     const login = await s.pedir('/api/auth/entrar', { json: { email: ' BRUNO@exemplo.com ', senha: SENHA } });
     assert.equal(login.status, 200);
@@ -300,4 +302,66 @@ test('cabeçalhos de segurança na página e na API', async () => {
     }
     assert.equal((await fetch(`http://127.0.0.1:${s.srv.address().port}/docs/tasks/backlog.md`)).status, 404);
   } finally { s.fechar(); }
+});
+
+test('conta principal: a primeira vira principal, dá para trocar, remover promove outra', async () => {
+  const s = await servidor();
+  try {
+    const t = await s.cadastrar('a@a.com');
+    const eu = async () => (await s.pedir('/api/auth/eu', { token: t })).corpo;
+    await s.pedir('/api/contas', { token: t, json: { apelido: 'primeira' } });
+    await s.pedir('/api/contas', { token: t, json: { apelido: 'segunda' } });
+    await s.pedir('/api/contas', { token: t, json: { apelido: 'terceira' } });
+    assert.equal((await eu()).principal, 'primeira');
+
+    const r = await s.pedir('/api/contas/Terceira/principal', { token: t, method: 'POST' });
+    assert.equal(r.status, 200);
+    assert.equal((await eu()).principal, 'terceira');
+    assert.equal(s.db.prepare('SELECT count(*) n FROM usuario_contas WHERE principal = 1').get().n, 1, 'só uma marcada');
+
+    await s.pedir('/api/contas/terceira', { token: t, method: 'DELETE' });
+    assert.equal((await eu()).principal, 'primeira', 'a mais antiga assume');
+    await s.pedir('/api/contas/segunda', { token: t, method: 'DELETE' });
+    assert.equal((await eu()).principal, 'primeira', 'tirar uma que não é principal não mexe');
+    await s.pedir('/api/contas/primeira', { token: t, method: 'DELETE' });
+    assert.equal((await eu()).principal, null);
+    await s.pedir('/api/contas', { token: t, json: { apelido: 'nova' } });
+    assert.equal((await eu()).principal, 'nova', 'voltou a ter conta: ela vira principal');
+  } finally { s.fechar(); }
+});
+
+test('conta principal: só de conta que o próprio usuário acompanha', async () => {
+  const s = await servidor();
+  try {
+    const tA = await s.cadastrar('a@a.com');
+    const tB = await s.cadastrar('b@b.com');
+    await s.pedir('/api/contas', { token: tA, json: { apelido: 'daA' } });
+    await s.pedir('/api/contas', { token: tB, json: { apelido: 'daB' } });
+    assert.equal((await s.pedir('/api/contas/daa/principal', { token: tB, method: 'POST' })).status, 404);
+    assert.equal((await s.pedir('/api/contas/naoexiste/principal', { token: tB, method: 'POST' })).status, 404);
+    assert.equal((await s.pedir('/api/contas/x%20y/principal', { token: tB, method: 'POST' })).status, 400);
+    assert.equal((await s.pedir('/api/contas/daa/principal', { method: 'POST' })).status, 401);
+    assert.equal((await s.pedir('/api/auth/eu', { token: tB })).corpo.principal, 'dab');
+    assert.equal((await s.pedir('/api/auth/eu', { token: tA })).corpo.principal, 'daa', 'B não mexeu na de A');
+  } finally { s.fechar(); }
+});
+
+test('migração 3: banco na versão 2 com contas já ligadas ganha a principal', () => {
+  const arq = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'xadrez-')), 'v2.db');
+  const v2 = abrirBanco(arq, { ateVersao: 2 });
+  const novoUsuario = email => Number(v2.prepare("INSERT INTO usuarios (email, senha_hash) VALUES (?, 'x')").run(email).lastInsertRowid);
+  const u1 = novoUsuario('a@a.com'), u2 = novoUsuario('b@b.com'), u3 = novoUsuario('c@c.com');
+  const ligar = (u, apelido) => v2.prepare('INSERT INTO usuario_contas (usuario_id, conta_id) VALUES (?, ?)').run(u, garantirConta(v2, apelido).id);
+  ligar(u1, 'um'); ligar(u1, 'dois'); ligar(u2, 'tres');
+  v2.close();
+
+  const db = abrirBanco(arq);
+  assert.equal(db.prepare("SELECT valor FROM meta WHERE chave = 'schema'").get().valor, '3');
+  const principais = db.prepare(`SELECT uc.usuario_id, c.apelido FROM usuario_contas uc JOIN contas c ON c.id = uc.conta_id
+    WHERE principal = 1 ORDER BY uc.usuario_id`).all().map(r => [r.usuario_id, r.apelido]);
+  assert.deepEqual(principais, [[u1, 'um'], [u2, 'tres']], 'a mais antiga de cada usuário; quem não tem conta fica sem');
+  assert.throws(() => db.prepare('UPDATE usuario_contas SET principal = 1 WHERE usuario_id = ?').run(u1), /UNIQUE/,
+    'o banco não deixa ter duas principais');
+  void u3;
+  db.close();
 });

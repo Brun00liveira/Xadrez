@@ -7,6 +7,7 @@ Ordem sugerida. Cada item tem a sua tarefa detalhada nesta pasta.
 | # | Tarefa | Situação |
 |---|---|---|
 | 1 | [Login com token de acesso](login-com-token.md) | feito |
+| 1b | [Conta principal do Chess.com](conta-principal.md) | feito |
 | 2 | [Verificar que a conta do Chess.com é da pessoa](verificar-dono-da-conta-chesscom.md) | a fazer |
 | 3 | [Estatísticas calculadas pelo servidor](estatisticas-pelo-servidor.md) | a fazer |
 | 4 | [Migrar do SQLite para o Postgres](migrar-para-postgres.md) | quando hospedar |

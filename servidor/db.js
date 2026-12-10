@@ -135,15 +135,23 @@ const MIGRACOES = [
 
   ALTER TABLE contas ADD COLUMN do_config INTEGER NOT NULL DEFAULT 0;   -- listada no config.json (modo local)
   `,
+  // 3: conta principal de cada usuário (no máximo uma, garantido pelo índice)
+  `
+  ALTER TABLE usuario_contas ADD COLUMN principal INTEGER NOT NULL DEFAULT 0;
+  UPDATE usuario_contas SET principal = 1
+    WHERE rowid IN (SELECT min(rowid) FROM usuario_contas GROUP BY usuario_id);
+  CREATE UNIQUE INDEX usuario_contas_principal ON usuario_contas(usuario_id) WHERE principal = 1;
+  `,
 ];
 
-export function abrirBanco(arquivo) {
+// ateVersao: só para testes de migração (abre o banco numa versão antiga).
+export function abrirBanco(arquivo, { ateVersao = MIGRACOES.length } = {}) {
   if (arquivo !== ':memory:') fs.mkdirSync(path.dirname(arquivo), { recursive: true });
   const db = new DatabaseSync(arquivo);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
   db.exec('CREATE TABLE IF NOT EXISTS meta (chave TEXT PRIMARY KEY, valor TEXT)');
   const versao = +(db.prepare("SELECT valor FROM meta WHERE chave = 'schema'").get()?.valor || 0);
-  for (let v = versao; v < MIGRACOES.length; v++) {
+  for (let v = versao; v < ateVersao; v++) {
     transacao(db, () => {
       db.exec(MIGRACOES[v]);
       db.prepare("INSERT OR REPLACE INTO meta (chave, valor) VALUES ('schema', ?)").run(String(v + 1));
@@ -356,7 +364,8 @@ export function ligarConta(db, usuarioId, apelido) {
       if (n >= MAX_CONTAS_POR_USUARIO) {
         throw new ErroDeDados('limite_contas', `Você pode acompanhar no máximo ${MAX_CONTAS_POR_USUARIO} contas.`);
       }
-      db.prepare('INSERT INTO usuario_contas (usuario_id, conta_id) VALUES (?, ?)').run(usuarioId, conta.id);
+      // a primeira conta do usuário já entra como principal
+      db.prepare('INSERT INTO usuario_contas (usuario_id, conta_id, principal) VALUES (?, ?, ?)').run(usuarioId, conta.id, n === 0 ? 1 : 0);
     }
     if (!conta.ativa) db.prepare('UPDATE contas SET ativa = 1, proxima_consulta = 0 WHERE id = ?').run(conta.id);
     return { apelido: conta.apelido, nova: !ja };
@@ -368,9 +377,27 @@ export function desligarConta(db, usuarioId, apelido) {
     const conta = contaPorApelido(db, apelido);
     if (!conta) return false;
     const r = db.prepare('DELETE FROM usuario_contas WHERE usuario_id = ? AND conta_id = ?').run(usuarioId, conta.id);
+    // tirou a principal: a mais antiga das que sobraram assume
+    db.prepare(`UPDATE usuario_contas SET principal = 1 WHERE usuario_id = ?
+      AND NOT EXISTS (SELECT 1 FROM usuario_contas WHERE usuario_id = ? AND principal = 1)
+      AND rowid = (SELECT min(rowid) FROM usuario_contas WHERE usuario_id = ?)`).run(usuarioId, usuarioId, usuarioId);
     db.prepare(`UPDATE contas SET ativa = 0 WHERE id = ? AND do_config = 0
       AND NOT EXISTS (SELECT 1 FROM usuario_contas WHERE conta_id = ?)`).run(conta.id, conta.id);
     return r.changes > 0;
+  });
+}
+
+export const principalDoUsuario = (db, usuarioId) => db.prepare(`SELECT c.apelido FROM usuario_contas uc
+  JOIN contas c ON c.id = uc.conta_id WHERE uc.usuario_id = ? AND uc.principal = 1`).get(usuarioId)?.apelido ?? null;
+
+// Marca a conta como principal (só se for do usuário). Retorna false se ele não acompanha a conta.
+export function definirPrincipal(db, usuarioId, apelido) {
+  return transacao(db, () => {
+    const conta = contaPorApelido(db, apelido);
+    if (!conta || !db.prepare('SELECT 1 FROM usuario_contas WHERE usuario_id = ? AND conta_id = ?').get(usuarioId, conta.id)) return false;
+    db.prepare('UPDATE usuario_contas SET principal = 0 WHERE usuario_id = ? AND principal = 1').run(usuarioId);
+    db.prepare('UPDATE usuario_contas SET principal = 1 WHERE usuario_id = ? AND conta_id = ?').run(usuarioId, conta.id);
+    return true;
   });
 }
 
