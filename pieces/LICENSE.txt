@@ -1,0 +1,3 @@
+Peças "cburnett" criadas por Colin M.L. Burnett.
+Licença: GPLv2 ou posterior (também publicadas na Wikimedia Commons).
+Fonte: https://github.com/lichess-org/lila/tree/master/public/piece/cburnett

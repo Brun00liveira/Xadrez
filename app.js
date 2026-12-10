@@ -1,0 +1,644 @@
+import {
+  Chess, CATS, ORDER, pieceImg, badge, esc, fmtSan, parseGame, winPct, fmtEval, pvToSan,
+  playerAccuracy, analyzeGame, jobs, ccFetch, ccArchivesUrl, ccSide, ccOutcome, CC_TIME,
+} from './core.js';
+import { initStats, showStats } from './stats.js';
+
+const $ = s => document.querySelector(s);
+
+const state = { game: null, cur: 0, flipped: false, pt: true, token: 0, analyzing: false };
+const fmt = san => fmtSan(san, state.pt);
+
+/* ------------------------------------------------------------------ */
+/* Análise da partida aberta                                           */
+/* ------------------------------------------------------------------ */
+async function runAnalysis() {
+  const game = state.game;
+  if (!game) return;
+  if (location.protocol === 'file:') {
+    setStatus('O motor só funciona com a página aberta por um servidor.', 0, 'error');
+    return;
+  }
+  const token = jobs.claim();
+  state.token = token;
+  state.analyzing = true;
+  const depth = +$('#depth').value;
+  setStatus('Carregando o motor…', 0.02, 'busy');
+
+  try {
+    const ok = await analyzeGame(game, depth, {
+      token,
+      onStep: (i, N, cached) => {
+        if (!jobs.alive(token) || cached) return;
+        setStatus(`Analisando… lance ${Math.ceil((i - 1) / 2) || 1} de ${Math.ceil((N - 1) / 2)}`, i / N, 'busy');
+        render(false);
+      },
+    });
+    if (!ok || !jobs.alive(token)) return;
+    state.analyzing = false;
+    setStatus('Análise concluída.', 1, 'done');
+    render(false);
+  } catch (e) {
+    if (jobs.alive(token)) { state.analyzing = false; setStatus('Erro: ' + e.message, 0, 'error'); }
+  }
+}
+
+function loadAndAnalyze(startPly = 0) {
+  let game;
+  try { game = parseGame($('#pgn').value); }
+  catch (e) { setStatus(e.message, 0, 'error'); return; }
+  stopPlay();
+  state.game = game;
+  state.cur = Math.min(startPly, game.moves.length);
+  state.pt = game.mode === 'pt';
+  $('#notation').value = state.pt ? 'pt' : 'en';
+  buildMoves();
+  buildSummary();
+  render(true, false);
+  runAnalysis();
+}
+
+// usado pelas estatísticas: abre uma partida já posicionada num lance
+function openGame(pgn, ply, flipped) {
+  showView('analise');
+  $('#pgn').value = pgn;
+  state.flipped = flipped;
+  loadAndAnalyze(ply);
+}
+
+/* ------------------------------------------------------------------ */
+/* Utilidades de desenho                                               */
+/* ------------------------------------------------------------------ */
+function setHTML(el, html) {
+  if (el._html !== html) { el.innerHTML = html; el._html = html; }
+}
+
+function setStatus(text, frac, kind) {
+  $('#statusText').textContent = text;
+  $('#progressFill').style.width = Math.round(frac * 100) + '%';
+  const st = $('#status');
+  st.classList.toggle('error', kind === 'error');
+  st.classList.toggle('busy', kind === 'busy');
+  topProgress(frac, kind);
+}
+
+export function topProgress(frac, kind) {
+  const top = $('#topProgress');
+  if (kind === 'busy') { top.classList.remove('done'); top.style.width = (frac * 100) + '%'; }
+  else if (kind === 'done') { top.style.width = '100%'; top.classList.add('done'); }
+  else top.classList.add('done');
+}
+
+function render(scroll = true, animate = true) {
+  renderBoard(animate);
+  renderEval();
+  renderPlayers();
+  renderComment();
+  updateMoves(scroll);
+  updateSummary();
+  renderGraph();
+}
+
+/* ------------------------------------------------------------------ */
+/* Tabuleiro animado                                                   */
+/* ------------------------------------------------------------------ */
+const ui = { pieces: [], squaresKey: '', badgeKey: '', arrowKey: '' };
+
+function sqXY(sq) {
+  const f = sq.charCodeAt(0) - 97, r = +sq[1] - 1;
+  return state.flipped ? [7 - f, r] : [f, 7 - r];
+}
+const translate = sq => { const [x, y] = sqXY(sq); return `translate(${x * 100}%, ${y * 100}%)`; };
+const dist = (a, b) => Math.hypot(a.charCodeAt(0) - b.charCodeAt(0), a[1] - b[1]);
+
+function renderBoard(animate) {
+  const game = state.game;
+  const fen = game ? game.positions[state.cur].fen : new Chess().fen();
+  const last = game && state.cur > 0 ? game.moves[state.cur - 1] : null;
+
+  const tint = last ? (last.cls ? CATS[last.cls].color : '#f2cf5b') : '';
+  const sKey = `${state.flipped}|${last ? last.from + last.to : ''}|${tint}`;
+  if (sKey !== ui.squaresKey) {
+    ui.squaresKey = sKey;
+    let html = '';
+    for (let r = 0; r < 8; r++) {
+      for (let c = 0; c < 8; c++) {
+        const f = state.flipped ? 7 - c : c;
+        const rank = state.flipped ? r + 1 : 8 - r;
+        const sq = 'abcdefgh'[f] + rank;
+        const shade = (f + rank) % 2 === 1 ? 'dark' : 'light';
+        let inner = '';
+        if (last && (sq === last.from || sq === last.to)) inner += `<div class="tint" style="background:${tint}6b"></div>`;
+        if (c === 0) inner += `<span class="coord rank">${rank}</span>`;
+        if (r === 7) inner += `<span class="coord file">${'abcdefgh'[f]}</span>`;
+        html += `<div class="sq ${shade}">${inner}</div>`;
+      }
+    }
+    $('#squares').innerHTML = html;
+  }
+
+  syncPieces(fen, animate);
+
+  const slot = $('#badgeSlot');
+  const bKey = last && last.cls ? `${state.cur}|${last.cls}|${state.flipped}` : '';
+  if (bKey !== ui.badgeKey) {
+    ui.badgeKey = bKey;
+    slot.innerHTML = bKey ? badge(last.cls) : '';
+    if (bKey) slot.style.transform = translate(last.to);
+  }
+
+  const showArrow = last && last.cls && last.bestSan && !['melhor', 'otima', 'brilhante', 'forcado'].includes(last.cls);
+  const best = showArrow ? game.positions[state.cur - 1].best : null;
+  const aKey = best ? `${state.cur}|${best}|${state.flipped}` : '';
+  if (aKey !== ui.arrowKey) {
+    ui.arrowKey = aKey;
+    $('#arrows').innerHTML = best ? `<path d="${arrowPath(best.slice(0, 2), best.slice(2, 4))}" fill="#7cc04a"/>` : '';
+  }
+}
+
+function syncPieces(fen, animate) {
+  const layer = $('#pieces');
+  const target = [];
+  new Chess(fen).board().forEach(row => row.forEach(p => p && target.push({ type: p.type, color: p.color, sq: p.square })));
+
+  const old = ui.pieces.slice();
+  const next = [];
+  const missing = [];
+  for (const t of target) {
+    const i = old.findIndex(o => o.sq === t.sq && o.type === t.type && o.color === t.color);
+    if (i >= 0) next.push(old.splice(i, 1)[0]);
+    else missing.push(t);
+  }
+  for (const t of missing) {
+    let bi = -1, bd = Infinity;
+    old.forEach((o, i) => {
+      if (o.type === t.type && o.color === t.color) { const d = dist(o.sq, t.sq); if (d < bd) { bd = d; bi = i; } }
+    });
+    let o;
+    if (bi >= 0) { o = old.splice(bi, 1)[0]; o.sq = t.sq; }
+    else {
+      const el = document.createElement('div');
+      el.className = 'piece' + (animate ? ' enter' : '');
+      el.style.backgroundImage = `url(${pieceImg(t.color, t.type)})`;
+      el.style.transform = translate(t.sq);
+      layer.appendChild(el);
+      o = { ...t, el };
+    }
+    next.push(o);
+  }
+  for (const o of old) {
+    if (animate) { o.el.classList.add('leave'); setTimeout(() => o.el.remove(), 200); }
+    else o.el.remove();
+  }
+
+  if (!animate) layer.classList.add('instant');
+  for (const o of next) o.el.style.transform = translate(o.sq);
+  if (!animate) { void layer.offsetWidth; layer.classList.remove('instant'); }
+  ui.pieces = next;
+}
+
+function arrowPath(from, to) {
+  const [fx, fy] = sqXY(from), [tx, ty] = sqXY(to);
+  const x1 = fx + 0.5, y1 = fy + 0.5, x2 = tx + 0.5, y2 = ty + 0.5;
+  const len = Math.hypot(x2 - x1, y2 - y1);
+  const ux = (x2 - x1) / len, uy = (y2 - y1) / len, px = -uy, py = ux;
+  const sw = 0.085, hw = 0.25, hl = 0.42;
+  const tipX = x2 - ux * 0.1, tipY = y2 - uy * 0.1;
+  const bx = tipX - ux * hl, by = tipY - uy * hl;
+  const sx = x1 + ux * 0.18, sy = y1 + uy * 0.18;
+  const pts = [
+    [sx + px * sw, sy + py * sw], [bx + px * sw, by + py * sw], [bx + px * hw, by + py * hw],
+    [tipX, tipY],
+    [bx - px * hw, by - py * hw], [bx - px * sw, by - py * sw], [sx - px * sw, sy - py * sw],
+  ];
+  return 'M' + pts.map(p => p.map(v => v.toFixed(3)).join(',')).join(' L') + ' Z';
+}
+
+/* ------------------------------------------------------------------ */
+/* Avaliação, jogadores, comentário                                    */
+/* ------------------------------------------------------------------ */
+function renderEval() {
+  const game = state.game;
+  const ev = game ? game.positions[state.cur].eval : null;
+  const w = winPct(ev);
+  $('#evalWhite').style.height = w + '%';
+  $('#evalText').textContent = ev ? fmtEval(ev).replace('+', '') : '';
+  const bar = $('#evalBar');
+  bar.classList.toggle('flipped', state.flipped);
+  bar.classList.toggle('black-adv', w < 50);
+}
+
+const playerAcc = color => (state.game ? playerAccuracy(state.game, color) : null);
+
+function playerName(color) {
+  const h = state.game ? state.game.headers : {};
+  return color === 'w' ? (h.White || 'Brancas') : (h.Black || 'Pretas');
+}
+
+function renderPlayers() {
+  const h = state.game ? state.game.headers : {};
+  const one = color => {
+    const elo = color === 'w' ? h.WhiteElo : h.BlackElo;
+    const acc = state.analyzing ? null : playerAcc(color);
+    return `<span class="avatar"><img src="${pieceImg(color, 'k')}" alt=""></span><span>${esc(playerName(color))}</span>`
+      + (elo && elo !== '?' ? `<span class="elo">${esc(elo)}</span>` : '')
+      + (acc != null ? `<span class="acc">${acc.toFixed(1)}%</span>` : '');
+  };
+  setHTML($('#playerTop'), one(state.flipped ? 'w' : 'b'));
+  setHTML($('#playerBottom'), one(state.flipped ? 'b' : 'w'));
+}
+
+let commentKey = '';
+function renderComment() {
+  const game = state.game;
+  const box = $('#comment');
+  const key = game ? `${state.token}|${state.cur}|${game.moves[state.cur - 1]?.cls || ''}` : 'none';
+  const anim = key !== commentKey;
+  commentKey = key;
+  const wrap = body => `<div class="inner${anim ? ' anim' : ''}">${body}</div>`;
+
+  if (!game) {
+    box.style.setProperty('--cat', '#3a4048');
+    setHTML(box, wrap(`<div class="head">Pronto para analisar</div>
+      <div class="text">Busque sua partida no Chess.com ou cole um PGN. Cada lance recebe uma classificação, de brilhante a capivarada.</div>`));
+    return;
+  }
+  const P = game.positions[state.cur];
+  const evHtml = P.eval ? `<span class="eval${winPct(P.eval) < 50 ? ' neg' : ''}">${fmtEval(P.eval)}</span>` : '';
+
+  if (state.cur === 0) {
+    box.style.setProperty('--cat', '#3a4048');
+    const line = P.pv && P.pv.length ? `<div class="bestline">Linha do motor<span class="pv">${pvToSan(P.fen, P.pv, state.pt)}</span></div>` : '';
+    setHTML(box, wrap(`<div class="head">Posição inicial ${evHtml}</div>
+      <div class="text">Use ← → ou ▶ para percorrer a partida.</div>${line}`));
+    return;
+  }
+
+  const m = game.moves[state.cur - 1];
+  const label = `${m.num}${m.color === 'w' ? '.' : '...'} ${fmt(m.san)}`;
+  if (!m.cls) {
+    box.style.setProperty('--cat', '#3a4048');
+    setHTML(box, wrap(`<div class="head">${label} ${evHtml}</div><div class="text">Analisando este lance…</div>`));
+    return;
+  }
+  box.style.setProperty('--cat', CATS[m.cls].color);
+  const prevP = game.positions[state.cur - 1];
+  const TEXT = {
+    brilhante:  'Entrega material e mesmo assim é o caminho certo!',
+    otima:      'O único lance que segura a posição.',
+    melhor:     'Exatamente o lance que o motor escolheria.',
+    excelente:  'Praticamente tão bom quanto o melhor lance.',
+    boa:        'Lance razoável, mas havia algo melhor.',
+    forcado:    'Era o único lance possível.',
+    imprecisao: 'Deixa escapar um pouco da posição.',
+    erro:       'Piora bastante a posição.',
+    perdida:    'O adversário tinha acabado de errar e a chance passou.',
+    capivarada: 'Lance muito ruim, muda o rumo da partida.',
+  };
+  const mateFor = ev => (ev && ev.mate != null ? (ev.mate > 0 ? 'w' : 'b') : null);
+  let extra = '';
+  if (P.eval && P.eval.result && P.eval.result !== 'draw') extra = ' Xeque-mate!';
+  else if (mateFor(P.eval) && mateFor(P.eval) !== m.color) extra = ` Agora o adversário tem mate em ${Math.abs(P.eval.mate)}.`;
+  else if (mateFor(prevP.eval) === m.color && mateFor(P.eval) !== m.color) extra = ` Havia mate em ${Math.abs(prevP.eval.mate)}.`;
+
+  let best = '';
+  if (m.bestSan) {
+    best = `<div class="bestline">Melhor era <b>${fmt(m.bestSan)}</b>`
+      + (prevP.eval ? ` (${fmtEval(prevP.eval)})` : '')
+      + (prevP.pv && prevP.pv.length > 1 ? `<span class="pv">${pvToSan(prevP.fen, prevP.pv, state.pt)}</span>` : '')
+      + `</div>`;
+  }
+  setHTML(box, wrap(`<div class="head">${badge(m.cls)} ${label} <span class="cat-name">${CATS[m.cls].label}</span> ${evHtml}</div>
+    <div class="text">${TEXT[m.cls]}${extra}</div>${best}`));
+}
+
+/* ------------------------------------------------------------------ */
+/* Lista de lances (montada uma vez, atualizada no lugar)              */
+/* ------------------------------------------------------------------ */
+let moveCells = [];
+
+function buildMoves() {
+  const game = state.game;
+  const box = $('#moves');
+  if (!game) { box.innerHTML = `<div class="hint">Os lances aparecem aqui.</div>`; moveCells = []; return; }
+  const rows = [];
+  game.moves.forEach((m, i) => {
+    if (m.color === 'w' || !rows.length) rows.push({ num: m.num, w: null, b: null });
+    rows[rows.length - 1][m.color] = i;
+  });
+  const cell = i => i == null
+    ? `<div class="mv empty">…</div>`
+    : `<div class="mv" data-i="${i + 1}"><span class="slot"><span class="dot-pending"></span></span><span>${fmt(game.moves[i].san)}</span></div>`;
+  box.innerHTML = rows.map(r => `<div class="mrow"><div class="mnum">${r.num}.</div>${cell(r.w)}${cell(r.b)}</div>`).join('');
+  moveCells = [...box.querySelectorAll('.mv[data-i]')];
+  moveCells.forEach(c => (c._cls = null));
+}
+
+function updateMoves(scroll) {
+  const game = state.game;
+  if (!game) return;
+  moveCells.forEach((el, i) => {
+    const m = game.moves[i];
+    if (m.cls && el._cls !== m.cls) {
+      el._cls = m.cls;
+      el.firstChild.innerHTML = badge(m.cls);
+    }
+    el.classList.toggle('cur', state.cur === i + 1);
+  });
+  if (scroll) {
+    const box = $('#moves');
+    const el = moveCells[state.cur - 1];
+    if (!el) { if (state.cur === 0) box.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+    const top = el.offsetTop, bottom = top + el.offsetHeight;
+    if (top < box.scrollTop + 8) box.scrollTo({ top: top - 40, behavior: 'smooth' });
+    else if (bottom > box.scrollTop + box.clientHeight - 8) box.scrollTo({ top: bottom - box.clientHeight + 40, behavior: 'smooth' });
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Resumo com anéis de precisão                                        */
+/* ------------------------------------------------------------------ */
+const RING_C = 2 * Math.PI * 32;
+
+function buildSummary() {
+  $('#summaryCard').hidden = true;
+  if (!state.game) return;
+  const ring = color => `<div class="ring-box">
+      <div class="ring"><svg viewBox="0 0 76 76">
+        <circle class="track" cx="38" cy="38" r="32"/>
+        <circle class="val" id="ring-${color}" cx="38" cy="38" r="32" stroke-dasharray="${RING_C}" stroke-dashoffset="${RING_C}"/>
+      </svg><span class="num" id="ringNum-${color}">–</span></div>
+      <span class="ring-name"><img src="${pieceImg(color, 'k')}" alt="">${esc(playerName(color))}</span>
+      <span class="ring-label">Precisão</span>
+    </div>`;
+  let rows = '';
+  for (const cls of ORDER) {
+    rows += `<tr><td id="cnt-w-${cls}" class="zero">0</td>
+      <td><span class="cat">${badge(cls)} ${CATS[cls].label}</span></td>
+      <td id="cnt-b-${cls}" class="zero">0</td></tr>`;
+  }
+  $('#summary').innerHTML = `<div class="rings">${ring('w')}${ring('b')}</div><table class="sum-table">${rows}</table>`;
+}
+
+export function accColor(a) {
+  return a >= 90 ? '#7cc04a' : a >= 80 ? '#a6c544' : a >= 65 ? '#e8b53f' : a >= 50 ? '#e5822a' : '#cf3636';
+}
+
+function updateSummary() {
+  const game = state.game;
+  if (!game || !game.moves.some(m => m.cls)) return;
+  $('#summaryCard').hidden = false;
+  for (const color of ['w', 'b']) {
+    const a = playerAcc(color);
+    const ring = $(`#ring-${color}`);
+    if (a != null) {
+      ring.style.strokeDashoffset = RING_C * (1 - a / 100);
+      ring.style.stroke = accColor(a);
+      $(`#ringNum-${color}`).textContent = a.toFixed(1);
+    }
+    for (const cls of ORDER) {
+      const n = game.moves.filter(m => m.color === color && m.cls === cls).length;
+      const td = $(`#cnt-${color}-${cls}`);
+      if (td.textContent !== String(n)) { td.textContent = n; td.classList.toggle('zero', !n); }
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Gráfico da partida                                                  */
+/* ------------------------------------------------------------------ */
+function renderGraph() {
+  const svg = $('#graph');
+  const game = state.game;
+  const cursor = $('#graphCursor');
+  if (!game) { svg.innerHTML = ''; cursor.style.display = 'none'; return; }
+  const N = game.positions.length;
+  const W = Math.max(N - 1, 1);
+  svg.setAttribute('viewBox', `0 0 ${W} 100`);
+
+  const pts = [];
+  game.positions.forEach((p, i) => { if (p.eval) pts.push([i, 100 - winPct(p.eval)]); });
+  let html = `<defs><linearGradient id="gw" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f6f4ee"/><stop offset="1" stop-color="#d9d4c8"/></linearGradient></defs>`;
+  if (pts.length > 1) {
+    const d = `M0,100 ` + pts.map(([x, y]) => `L${x},${y.toFixed(2)}`).join(' ') + ` L${pts[pts.length - 1][0]},100 Z`;
+    html += `<path class="area" d="${d}" fill="url(#gw)"/>`;
+  }
+  html += `<line x1="0" y1="50" x2="${W}" y2="50" stroke="#8a857b" stroke-width="1" vector-effect="non-scaling-stroke" stroke-dasharray="4 4" opacity=".6"/>`;
+  game.moves.forEach((m, i) => {
+    if (['erro', 'capivarada', 'perdida', 'brilhante', 'otima'].includes(m.cls)) {
+      html += `<line x1="${i + 1}" y1="0" x2="${i + 1}" y2="100" stroke="${CATS[m.cls].color}" stroke-width="2" vector-effect="non-scaling-stroke" opacity=".85"/>`;
+    }
+  });
+  setHTML(svg, html);
+  cursor.style.display = '';
+  cursor.style.left = (state.cur / W * 100) + '%';
+}
+
+/* ------------------------------------------------------------------ */
+/* Navegação e reprodução                                              */
+/* ------------------------------------------------------------------ */
+let playTimer = null;
+
+function go(i) {
+  if (!state.game) return;
+  const n = Math.max(0, Math.min(state.game.moves.length, i));
+  if (n === state.cur) return;
+  state.cur = n;
+  render(true);
+}
+
+function stopPlay() {
+  clearInterval(playTimer); playTimer = null;
+  $('#btnPlay').classList.remove('playing');
+}
+
+function togglePlay() {
+  if (!state.game) return;
+  if (playTimer) { stopPlay(); return; }
+  if (state.cur >= state.game.moves.length) go(0);
+  $('#btnPlay').classList.add('playing');
+  playTimer = setInterval(() => {
+    if (state.cur >= state.game.moves.length) stopPlay();
+    else go(state.cur + 1);
+  }, 950);
+}
+
+const nav = fn => () => { stopPlay(); fn(); };
+$('#btnFirst').onclick = nav(() => go(0));
+$('#btnPrev').onclick = nav(() => go(state.cur - 1));
+$('#btnNext').onclick = nav(() => go(state.cur + 1));
+$('#btnLast').onclick = nav(() => go(Infinity));
+$('#btnPlay').onclick = togglePlay;
+$('#btnFlip').onclick = () => { state.flipped = !state.flipped; render(false); };
+$('#btnAnalyze').onclick = () => loadAndAnalyze();
+$('#moves').onclick = e => { const el = e.target.closest('.mv[data-i]'); if (el) { stopPlay(); go(+el.dataset.i); } };
+$('#notation').onchange = e => { state.pt = e.target.value === 'pt'; buildMoves(); commentKey = ''; render(false); };
+$('#depth').onchange = () => { if (state.game) runAnalysis(); };
+$('#graphWrap').onclick = e => {
+  if (!state.game) return;
+  const rect = e.currentTarget.getBoundingClientRect();
+  stopPlay();
+  go(Math.round((e.clientX - rect.left) / rect.width * (state.game.positions.length - 1)));
+};
+
+document.addEventListener('keydown', e => {
+  if (e.target.closest('textarea, select, input')) return;
+  if (!$('#analysisView').classList.contains('active')) return;
+  const k = e.key;
+  if (k === 'ArrowLeft') { stopPlay(); go(state.cur - 1); }
+  else if (k === 'ArrowRight') { stopPlay(); go(state.cur + 1); }
+  else if (k === 'Home') { stopPlay(); go(0); }
+  else if (k === 'End') { stopPlay(); go(Infinity); }
+  else if (k === ' ') togglePlay();
+  else if (k === 'f' || k === 'F') { state.flipped = !state.flipped; render(false); }
+  else return;
+  e.preventDefault();
+});
+
+/* ------------------------------------------------------------------ */
+/* Abas e telas                                                        */
+/* ------------------------------------------------------------------ */
+function selectTab(name) {
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
+  document.querySelectorAll('.tab-pane').forEach(p => p.classList.toggle('active', p.dataset.pane === name));
+  moveInk();
+}
+function moveInk() {
+  const t = document.querySelector('.tab.active');
+  if (!t || !t.offsetWidth) return;
+  const ink = $('#tabInk');
+  ink.style.width = t.offsetWidth + 'px';
+  ink.style.transform = `translateX(${t.offsetLeft - 4}px)`;
+}
+document.querySelectorAll('.tab').forEach(t => (t.onclick = () => selectTab(t.dataset.tab)));
+window.addEventListener('resize', moveInk);
+
+function showView(name) {
+  document.querySelectorAll('.view-btn').forEach(b => b.classList.toggle('active', b.dataset.view === name));
+  $('#analysisView').classList.toggle('active', name === 'analise');
+  $('#statsView').classList.toggle('active', name === 'stats');
+  if (name === 'stats') { stopPlay(); showStats(); }
+  else {
+    requestAnimationFrame(moveInk);
+    // se as estatísticas tomaram o motor no meio da análise, retoma
+    if (state.analyzing && !jobs.alive(state.token)) runAnalysis();
+  }
+  window.scrollTo({ top: 0 });
+}
+document.querySelectorAll('.view-btn').forEach(b => (b.onclick = () => showView(b.dataset.view)));
+
+/* ------------------------------------------------------------------ */
+/* Importar do Chess.com                                               */
+/* ------------------------------------------------------------------ */
+const cc = { user: '', archives: [], next: -1, games: [], shown: 0 };
+const LINK_ICON = '<svg viewBox="0 0 24 24"><path d="M14 3h7v7h-2V6.4l-9.3 9.3-1.4-1.4L17.6 5H14zM5 5h6v2H7v10h10v-4h2v6H5z"/></svg>';
+
+function ccStatus(text, error = false) {
+  $('#ccStatus').textContent = text;
+  $('#ccStatus').classList.toggle('error', error);
+}
+
+async function ccLoadMonth() {
+  const d = await ccFetch(cc.archives[cc.next--]);
+  const games = (d.games || [])
+    .filter(g => g.rules === 'chess' && g.pgn)
+    .sort((a, b) => b.end_time - a.end_time);
+  cc.games.push(...games);
+}
+
+function ccDone() {
+  ccAppend();
+  $('#ccMore').hidden = cc.next < 0;
+  ccStatus(cc.games.length
+    ? `${cc.games.length} partidas. Clique em uma para analisar.`
+    : 'Nenhuma partida encontrada nesse período.');
+}
+
+async function ccSearch(e) {
+  e.preventDefault();
+  const user = $('#ccUser').value.trim().toLowerCase();
+  if (!user) { $('#ccUser').focus(); return; }
+  localStorage.setItem('ccUser', user);
+  Object.assign(cc, { user, archives: [], next: -1, games: [], shown: 0 });
+  $('#ccList').innerHTML = '';
+  $('#ccMore').hidden = true;
+  ccStatus('Buscando partidas…');
+  try {
+    const d = await ccFetch(ccArchivesUrl(user));
+    cc.archives = d.archives || [];
+    cc.next = cc.archives.length - 1;
+    if (cc.next < 0) { ccStatus('Esse usuário ainda não tem partidas.'); return; }
+    await ccLoadMonth();
+    if (cc.games.length < 10 && cc.next >= 0) await ccLoadMonth();
+    ccDone();
+  } catch (err) { ccStatus(err.message, true); }
+}
+
+function ccAppend() {
+  const html = cc.games.slice(cc.shown).map((g, k) => {
+    const i = cc.shown + k;
+    const me = ccSide(g, cc.user);
+    const opp = me === 'w' ? g.black : g.white;
+    const res = ccOutcome(g, cc.user);
+    const resTitle = { V: 'Vitória', D: 'Derrota', E: 'Empate' }[res];
+    const date = new Date(g.end_time * 1000).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' });
+    return `<div class="cc-game" data-i="${i}" style="--i:${Math.min(k, 20)}">
+      <span class="cc-res ${res}" title="${resTitle}">${res}</span>
+      <div style="min-width:0">
+        <div class="cc-opp"><img src="${pieceImg(me, 'k')}" alt="" title="Você jogou de ${me === 'w' ? 'brancas' : 'pretas'}">
+          <span class="name">${esc(opp.username)}</span><span class="rating">${opp.rating}</span></div>
+        <div class="cc-sub">${CC_TIME[g.time_class] || g.time_class} · ${date}${g.rated ? '' : ' · casual'}</div>
+      </div>
+      <a class="cc-link" href="${esc(g.url)}" target="_blank" rel="noopener" title="Abrir no Chess.com">${LINK_ICON}</a>
+    </div>`;
+  }).join('');
+  $('#ccList').insertAdjacentHTML('beforeend', html);
+  cc.shown = cc.games.length;
+}
+
+$('#ccForm').onsubmit = ccSearch;
+
+$('#ccMore').onclick = async () => {
+  if (cc.next < 0) return;
+  ccStatus('Buscando mês anterior…');
+  try { await ccLoadMonth(); ccDone(); }
+  catch (err) { ccStatus(err.message, true); }
+};
+
+$('#ccList').onclick = e => {
+  if (e.target.closest('.cc-link')) return;
+  const el = e.target.closest('.cc-game');
+  if (!el) return;
+  const g = cc.games[+el.dataset.i];
+  document.querySelectorAll('.cc-game.sel').forEach(x => x.classList.remove('sel'));
+  el.classList.add('sel');
+  $('#pgn').value = g.pgn;
+  state.flipped = ccSide(g, cc.user) === 'b';   // você fica embaixo
+  loadAndAnalyze();
+  if (window.innerWidth < 980) $('#board').scrollIntoView({ behavior: 'smooth', block: 'center' });
+};
+
+/* ------------------------------------------------------------------ */
+/* Exemplo e início                                                    */
+/* ------------------------------------------------------------------ */
+const EXEMPLO = `[Event "Paris"]
+[Date "1858.??.??"]
+[White "Paul Morphy"]
+[Black "Duque de Brunswick e Conde Isouard"]
+[Result "1-0"]
+
+1. e4 e5 2. Cf3 d6 3. d4 Bg4 4. dxe5 Bxf3 5. Dxf3 dxe5 6. Bc4 Cf6 7. Db3 De7
+8. Cc3 c6 9. Bg5 b5 10. Cxb5 cxb5 11. Bxb5+ Cbd7 12. O-O-O Td8 13. Txd7 Txd7
+14. Td1 De6 15. Bxd7+ Cxd7 16. Db8+ Cxb8 17. Td8# 1-0`;
+
+$('#btnExample').onclick = () => { $('#pgn').value = EXEMPLO; state.flipped = false; loadAndAnalyze(); };
+
+const savedUser = localStorage.getItem('ccUser');
+if (savedUser) $('#ccUser').value = savedUser;
+if (location.protocol === 'file:') $('#fileWarn').hidden = false;
+
+initStats({ openGame, topProgress, accColor, notationPt: () => state.pt });
+buildMoves();
+render(false, false);
+requestAnimationFrame(moveInk);
