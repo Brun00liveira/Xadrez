@@ -108,6 +108,33 @@ const MIGRACOES = [
     consultado_em  TEXT
   );
   `,
+  // 2: login (e-mail + senha), tokens de acesso e contas por usuário
+  `
+  ALTER TABLE usuarios ADD COLUMN email TEXT;
+  ALTER TABLE usuarios ADD COLUMN senha_hash TEXT;            -- scrypt$N$r$p$sal$hash
+  CREATE UNIQUE INDEX usuarios_email ON usuarios(email);
+
+  CREATE TABLE tokens (
+    id          INTEGER PRIMARY KEY,
+    usuario_id  INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+    hash        TEXT NOT NULL UNIQUE,                         -- SHA-256 do token (o token nunca é guardado)
+    criado_em   INTEGER NOT NULL,                             -- unix
+    expira_em   INTEGER NOT NULL,
+    usado_em    INTEGER,
+    aparelho    TEXT                                          -- User-Agent resumido
+  );
+  CREATE INDEX tokens_usuario ON tokens(usuario_id);
+
+  CREATE TABLE usuario_contas (
+    usuario_id  INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+    conta_id    INTEGER NOT NULL REFERENCES contas(id) ON DELETE CASCADE,
+    criada_em   TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (usuario_id, conta_id)
+  );
+  CREATE INDEX usuario_contas_conta ON usuario_contas(conta_id);
+
+  ALTER TABLE contas ADD COLUMN do_config INTEGER NOT NULL DEFAULT 0;   -- listada no config.json (modo local)
+  `,
 ];
 
 export function abrirBanco(arquivo) {
@@ -138,6 +165,19 @@ export function garantirConta(db, apelido, plataforma = 'chesscom') {
   apelido = apelido.trim().toLowerCase();
   db.prepare('INSERT OR IGNORE INTO contas (plataforma, apelido) VALUES (?, ?)').run(plataforma, apelido);
   return db.prepare('SELECT * FROM contas WHERE plataforma = ? AND apelido = ?').get(plataforma, apelido);
+}
+
+// Contas do config.json ficam sempre ativas; as demais só enquanto algum usuário acompanha.
+export function sincronizarContasDoConfig(db, apelidos) {
+  transacao(db, () => {
+    db.prepare('UPDATE contas SET do_config = 0').run();
+    for (const a of apelidos) {
+      const c = garantirConta(db, a);
+      db.prepare('UPDATE contas SET do_config = 1, ativa = 1 WHERE id = ?').run(c.id);
+    }
+    db.prepare(`UPDATE contas SET ativa = 0 WHERE do_config = 0
+      AND NOT EXISTS (SELECT 1 FROM usuario_contas uc WHERE uc.conta_id = contas.id)`).run();
+  });
 }
 
 export const contaPorApelido = (db, apelido, plataforma = 'chesscom') =>
@@ -257,6 +297,90 @@ export function cacheDePosicoes(db, motor) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Usuários, tokens e contas por usuário                               */
+/* ------------------------------------------------------------------ */
+export class ErroDeDados extends Error {
+  constructor(codigo, msg) { super(msg); this.codigo = codigo; }
+}
+
+export const MAX_CONTAS_POR_USUARIO = 5;
+
+export function criarUsuario(db, { email, nome, senhaHash }) {
+  try {
+    return Number(db.prepare('INSERT INTO usuarios (email, nome, senha_hash) VALUES (?, ?, ?)')
+      .run(email, nome ?? null, senhaHash).lastInsertRowid);
+  } catch (e) {
+    if (/UNIQUE/i.test(e.message)) throw new ErroDeDados('email_em_uso', 'Este e-mail já tem cadastro.');
+    throw e;
+  }
+}
+
+export const usuarioPorEmail = (db, email) =>
+  db.prepare('SELECT id, email, nome, senha_hash FROM usuarios WHERE email = ?').get(email);
+export const usuarioPorId = (db, id) =>
+  db.prepare('SELECT id, email, nome, senha_hash FROM usuarios WHERE id = ?').get(id);
+export const trocarSenhaHash = (db, id, senhaHash) =>
+  db.prepare('UPDATE usuarios SET senha_hash = ? WHERE id = ?').run(senhaHash, id);
+
+export function salvarToken(db, usuarioId, hash, { agora, expiraEm, aparelho }) {
+  db.prepare('INSERT INTO tokens (usuario_id, hash, criado_em, expira_em, usado_em, aparelho) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(usuarioId, hash, agora, expiraEm, agora, aparelho ? String(aparelho).slice(0, 120) : null);
+}
+
+// Usuário dono de um token válido (ou undefined). Marca o uso no máximo uma vez por minuto.
+export function usuarioDoToken(db, hash, agora) {
+  const r = db.prepare(`SELECT t.id AS token_id, t.usado_em, u.id, u.email, u.nome
+    FROM tokens t JOIN usuarios u ON u.id = t.usuario_id WHERE t.hash = ? AND t.expira_em > ?`).get(hash, agora);
+  if (!r) return undefined;
+  if (!r.usado_em || agora - r.usado_em > 60) db.prepare('UPDATE tokens SET usado_em = ? WHERE id = ?').run(agora, r.token_id);
+  return { id: r.id, email: r.email, nome: r.nome };
+}
+
+export const apagarToken = (db, hash) => db.prepare('DELETE FROM tokens WHERE hash = ?').run(hash).changes;
+export const apagarTokensDoUsuario = (db, usuarioId, excetoHash = null) =>
+  db.prepare('DELETE FROM tokens WHERE usuario_id = ? AND hash IS NOT ?').run(usuarioId, excetoHash).changes;
+export const apagarTokensVencidos = (db, agora) => db.prepare('DELETE FROM tokens WHERE expira_em <= ?').run(agora).changes;
+
+export const contasDoUsuario = (db, usuarioId) => db.prepare(`SELECT c.apelido FROM usuario_contas uc
+  JOIN contas c ON c.id = uc.conta_id WHERE uc.usuario_id = ? ORDER BY c.apelido`).all(usuarioId).map(r => r.apelido);
+
+export const usuarioAcompanha = (db, usuarioId, apelido) => !!db.prepare(`SELECT 1 FROM usuario_contas uc
+  JOIN contas c ON c.id = uc.conta_id WHERE uc.usuario_id = ? AND c.apelido = ?`).get(usuarioId, String(apelido).toLowerCase());
+
+export function ligarConta(db, usuarioId, apelido) {
+  return transacao(db, () => {
+    const conta = garantirConta(db, apelido);
+    const ja = db.prepare('SELECT 1 FROM usuario_contas WHERE usuario_id = ? AND conta_id = ?').get(usuarioId, conta.id);
+    if (!ja) {
+      const n = db.prepare('SELECT count(*) n FROM usuario_contas WHERE usuario_id = ?').get(usuarioId).n;
+      if (n >= MAX_CONTAS_POR_USUARIO) {
+        throw new ErroDeDados('limite_contas', `Você pode acompanhar no máximo ${MAX_CONTAS_POR_USUARIO} contas.`);
+      }
+      db.prepare('INSERT INTO usuario_contas (usuario_id, conta_id) VALUES (?, ?)').run(usuarioId, conta.id);
+    }
+    if (!conta.ativa) db.prepare('UPDATE contas SET ativa = 1, proxima_consulta = 0 WHERE id = ?').run(conta.id);
+    return { apelido: conta.apelido, nova: !ja };
+  });
+}
+
+export function desligarConta(db, usuarioId, apelido) {
+  return transacao(db, () => {
+    const conta = contaPorApelido(db, apelido);
+    if (!conta) return false;
+    const r = db.prepare('DELETE FROM usuario_contas WHERE usuario_id = ? AND conta_id = ?').run(usuarioId, conta.id);
+    db.prepare(`UPDATE contas SET ativa = 0 WHERE id = ? AND do_config = 0
+      AND NOT EXISTS (SELECT 1 FROM usuario_contas WHERE conta_id = ?)`).run(conta.id, conta.id);
+    return r.changes > 0;
+  });
+}
+
+// A partida foi jogada por alguma conta que o usuário acompanha?
+export const partidaDoUsuario = (db, usuarioId, hash) => !!db.prepare(`SELECT 1 FROM partidas p
+  JOIN contas c ON c.apelido IN (p.brancas, p.pretas) AND c.plataforma = p.plataforma
+  JOIN usuario_contas uc ON uc.conta_id = c.id
+  WHERE p.hash = ? AND uc.usuario_id = ?`).get(hash, usuarioId);
+
+/* ------------------------------------------------------------------ */
 /* Consultas para a API                                                */
 /* ------------------------------------------------------------------ */
 const CC_EMPATES = new Set(['agreed', 'repetition', 'stalemate', 'insufficient', '50move', 'timevsinsufficient']);
@@ -265,15 +389,18 @@ const resultadoLetra = r => (r === 'win' ? 'V' : CC_EMPATES.has(r) ? 'E' : 'D');
 const nomeNoPgn = (pgn, tag, reserva) => (pgn.match(new RegExp(`\\[${tag} "([^"]*)"\\]`)) || [])[1] || reserva;
 
 // Lista no formato que a página já usava (uma entrada por conta acompanhada em cada partida).
-export function listarPartidas(db, { apelido = null, limite = 500 } = {}) {
+// usuarioId: só as contas que esse usuário acompanha (null = todas; uso interno e testes).
+export function listarPartidas(db, { apelido = null, usuarioId = null, limite = 500 } = {}) {
+  limite = Math.max(1, Math.min(1000, Math.floor(+limite) || 500));
   const rows = db.prepare(`
     SELECT p.*, a.nivel, a.rank, a.motor, a.resumo, a.analisada_em, c.apelido AS conta
     FROM partidas p
     JOIN analises a ON a.partida_id = p.id
     JOIN contas c ON c.apelido IN (p.brancas, p.pretas) AND c.plataforma = p.plataforma
     WHERE (? IS NULL OR c.apelido = ?)
+      AND (? IS NULL OR c.id IN (SELECT conta_id FROM usuario_contas WHERE usuario_id = ?))
     ORDER BY p.fim DESC
-    LIMIT ?`).all(apelido, apelido, limite);
+    LIMIT ?`).all(apelido, apelido, usuarioId, usuarioId, limite);
   return rows.map(r => {
     const cor = r.brancas === r.conta ? 'w' : 'b';
     const adv = cor === 'w' ? 'b' : 'w';

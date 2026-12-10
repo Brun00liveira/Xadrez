@@ -2,7 +2,7 @@
 //   - serve a página com os cabeçalhos que liberam as threads do Stockfish no navegador;
 //   - coleta partidas novas do Chess.com e põe na fila;
 //   - analisa a fila com o Stockfish nativo (vários workers em paralelo);
-//   - API: /api/partidas, /api/partidas/<hash>, /api/estatisticas/<apelido>, /api/estado, /api/contas.
+//   - API com login por token: /api/auth/*, /api/partidas, /api/estatisticas, /api/estado, /api/contas.
 //
 //   node servidor/servidor.js        (Node 22 ou mais novo)
 //
@@ -21,7 +21,7 @@ if (maior < 22 || (maior === 22 && menor < 5)) {
 }
 
 const { LEVELS } = await import('../core.js');
-const { abrirBanco, recuperarFila, garantirConta, estadoDaFila } = await import('./db.js');
+const { abrirBanco, recuperarFila, sincronizarContasDoConfig, estadoDaFila, apagarTokensVencidos } = await import('./db.js');
 const { Analisadores, reclassificarAntigas } = await import('./analisador.js');
 const { Coletor } = await import('./coletor.js');
 const { criarRoteador } = await import('./http.js');
@@ -85,7 +85,10 @@ servidor.on('error', e => {
 servidor.listen(cfg.porta, '127.0.0.1', () => {
   db = abrirBanco(path.join(DATA, 'xadrez.db'));
   const voltaram = recuperarFila(db);
-  for (const c of cfg.contas) garantirConta(db, c);
+  sincronizarContasDoConfig(db, cfg.contas);
+  const limparTokens = () => apagarTokensVencidos(db, Math.floor(Date.now() / 1000));
+  limparTokens();
+  setInterval(limparTokens, 6 * 3600e3).unref();
   importarJsonAntigo(db, DATA, log);
   reclassificarAntigas(db, log);
 
@@ -99,7 +102,7 @@ servidor.listen(cfg.porta, '127.0.0.1', () => {
   coletor = new Coletor(db, { nivel: cfg.nivel, diasParaTras: cfg.diasParaTras, log, aoEnfileirar: () => analisadores.avisar() });
 
   roteador = criarRoteador({
-    db, raiz: ROOT,
+    db, raiz: ROOT, log,
     aoMudarContas: () => coletor.ciclo().catch(e => log('Coletor: ' + e.message)),
     estado: () => ({
       motor: motorInfo.nome, analisadores: cfg.analisadores, ocupados: analisadores.ocupados,

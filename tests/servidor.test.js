@@ -116,13 +116,28 @@ test('coletor: importa, usa ETag (304) e põe só partidas novas na fila', async
   assert.equal(await col.ciclo(), 1, 'partida nova entra');
 });
 
+test('vários workers em paralelo nunca pegam a mesma partida', async () => {
+  const db = abrirBanco(':memory:');
+  const ids = [1, 2, 3, 4, 5].map(n => salvar(db, n, AGORA - n));
+  ids.forEach(id => enfileirar(db, id, 'lote', 0));
+  const prontas = [];
+  const a = new Analisadores(db, MOTOR_FALSO, { quantidade: 3, aoTerminar: r => prontas.push(r.job.partida_id) });
+  a.iniciar();
+  const t0 = Date.now();
+  while (prontas.length < 5 && Date.now() - t0 < 20000) await new Promise(r => setTimeout(r, 50));
+  await a.parar();
+  assert.deepEqual([...prontas].sort(), [...ids].sort(), 'cada partida exatamente uma vez');
+  assert.equal(db.prepare('SELECT count(*) n FROM analises').get().n, 5);
+});
+
 test('workers analisam a fila com um motor (falso) e gravam análise, lances e resumo', async () => {
   const db = abrirBanco(':memory:');
   garantirConta(db, 'bruno');
   const ids = [salvar(db, 1), salvar(db, 2, AGORA - 10)];
   ids.forEach(id => enfileirar(db, id, 'lote', 0));
   const prontas = [];
-  const a = new Analisadores(db, MOTOR_FALSO, { quantidade: 2, aoTerminar: r => prontas.push(r.job.partida_id) });
+  // 1 worker: a segunda partida (mesmas posições) roda depois da primeira e tem que achar o cache.
+  const a = new Analisadores(db, MOTOR_FALSO, { quantidade: 1, aoTerminar: r => prontas.push(r.job.partida_id) });
   a.iniciar();
   a.avisar();
   const t0 = Date.now();
@@ -174,22 +189,17 @@ test('HTTP: serve a página isolada e esconde banco, config e código do servido
   } finally { srv.close(); }
 });
 
-test('API: lista, busca e protege os POST', async () => {
+test('API: sem login, os dados ficam fechados e os POST continuam protegidos', async () => {
   const db = abrirBanco(':memory:');
   const { srv, pedir } = await servidorDeTeste(db);
   try {
-    assert.deepEqual((await (await pedir('/api/partidas')).json()).partidas, []);
-    assert.equal((await pedir('/api/partidas/naoexiste')).status, 404);
-    assert.deepEqual(await (await pedir('/api/estado')).json(), { ok: 1 });
-
+    assert.equal((await pedir('/api/partidas')).status, 401);
+    assert.equal((await pedir('/api/estado')).status, 401);
     const json = { 'Content-Type': 'application/json' };
     assert.equal((await pedir('/api/contas', { method: 'POST', body: '{"apelido":"bruno"}' })).status, 403, 'sem JSON: recusa');
     assert.equal((await pedir('/api/contas', { method: 'POST', headers: { ...json, Origin: 'https://site-malicioso.com' },
       body: '{"apelido":"bruno"}' })).status, 403, 'outro site: recusa');
-    assert.equal((await pedir('/api/contas', { method: 'POST', headers: json, body: '{"apelido":"x y"}' })).status, 400);
-    assert.equal((await pedir('/api/contas', { method: 'POST', headers: json, body: '{"apelido":"Bruno"}' })).status, 201);
-    assert.equal((await pedir('/api/contas/bruno/atualizar', { method: 'POST', headers: json })).status, 202);
-    assert.equal((await pedir('/api/contas/fulano/atualizar', { method: 'POST', headers: json })).status, 404);
-    assert.equal((await pedir('/api/estatisticas/bruno')).status, 200);
+    assert.equal((await pedir('/api/contas', { method: 'POST', headers: json, body: '{"apelido":"bruno"}' })).status, 401);
+    assert.equal(db.prepare('SELECT count(*) n FROM contas').get().n, 0, 'nada foi criado');
   } finally { srv.close(); }
 });

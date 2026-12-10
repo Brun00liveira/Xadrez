@@ -571,3 +571,53 @@ select {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
+
+/* ---------- conta (login) ---------- */
+.top-actions { display: flex; align-items: center; gap: 10px; }
+.conta-btn {
+  display: flex; align-items: center; gap: 8px; height: 42px; padding: 0 16px; cursor: pointer;
+  border: 1px solid var(--line); border-radius: 12px; background: #1a1c20; font-weight: 650;
+  transition: background .2s, border-color .2s;
+}
+.conta-btn:hover { background: var(--card-2); }
+.conta-btn.logado { padding: 0 12px 0 6px; }
+.conta-avatar {
+  display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px;
+  background: linear-gradient(180deg, var(--accent-2), var(--accent)); color: #fff; font-weight: 800; font-size: 14px;
+}
+.conta-nome { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.conta-dialog {
+  width: min(420px, calc(100vw - 32px)); padding: 20px 22px 22px; border: 1px solid var(--line);
+  border-radius: var(--radius); background: var(--card); color: var(--text);
+  box-shadow: 0 30px 80px -20px rgba(0,0,0,.8);
+}
+.conta-dialog[open] { animation: fadeUp .22s var(--ease) both; }
+.conta-dialog::backdrop { background: rgba(10,11,13,.6); backdrop-filter: blur(3px); }
+.conta-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+.conta-head h2 { margin: 0; font-size: 18px; }
+.conta-x { border: 0; background: none; font-size: 24px; line-height: 1; cursor: pointer; color: var(--muted); padding: 2px 6px; border-radius: 8px; }
+.conta-x:hover { color: var(--text); background: var(--card-2); }
+.conta-tabs { display: flex; gap: 4px; padding: 4px; background: #1a1c20; border-radius: 10px; margin-bottom: 14px; }
+.conta-tabs button { flex: 1; border: 0; background: none; padding: 8px 0; border-radius: 7px; cursor: pointer; font-weight: 650; color: var(--muted); }
+.conta-tabs button.active { background: var(--card-3); color: var(--text); }
+.conta-form, .conta-senha form { display: flex; flex-direction: column; gap: 12px; }
+.conta-form .btn { margin-top: 2px; }
+.conta-form p, .conta-senha p { margin: 0; }
+.conta-erro { margin: 8px 0 0; padding: 8px 10px; border-radius: 9px; background: rgba(207,54,54,.12); color: #f08a8a; font-size: 13.5px; }
+.conta-erro.ok { background: rgba(116,180,72,.12); color: var(--accent-2); }
+.conta-nota { margin: 14px 0 0; }
+.conta-quem { display: flex; flex-direction: column; padding: 10px 12px; margin-bottom: 14px; border-radius: 10px; background: var(--card-2); }
+.conta-quem span { font-size: 13px; overflow-wrap: anywhere; }
+.conta-lista { list-style: none; margin: 0 0 10px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.conta-lista li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-radius: 9px; background: #1a1c20; }
+.conta-lista li.muted { font-size: 13px; }
+.conta-rem { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 12.5px; font-weight: 650; padding: 4px 8px; border-radius: 7px; }
+.conta-rem:hover { color: #f08a8a; background: rgba(207,54,54,.1); }
+.conta-add { display: flex; gap: 8px; }
+.conta-add input { flex: 1; min-width: 0; padding: 9px 11px; border-radius: 10px; border: 1px solid var(--line); background: #1a1c20; }
+.conta-senha { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
+.conta-senha summary { cursor: pointer; font-weight: 650; color: var(--muted); margin-bottom: 10px; }
+.conta-senha[open] summary { color: var(--text); }
+.conta-acoes { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+.conta-dialog .btn:disabled { opacity: .6; cursor: progress; }

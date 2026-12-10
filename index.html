@@ -18,11 +18,16 @@
       <span class="sub">Cada lance avaliado pelo Stockfish, direto no navegador</span>
     </div>
   </div>
-  <nav class="views">
-    <button class="view-btn active" data-view="analise">Análise</button>
-    <button class="view-btn" data-view="stats">Minhas estatísticas</button>
-  </nav>
+  <div class="top-actions">
+    <nav class="views">
+      <button class="view-btn active" data-view="analise">Análise</button>
+      <button class="view-btn" data-view="stats">Minhas estatísticas</button>
+    </nav>
+    <button class="conta-btn" id="btnConta" type="button">Entrar</button>
+  </div>
 </header>
+
+<dialog id="contaDialog" class="conta-dialog" aria-label="Conta"></dialog>
 
 <div id="fileWarn" class="warn" hidden>
   Abra esta página por um servidor (ex.: <b>http://localhost:8765/</b>). Abrindo o arquivo direto, o motor não carrega.

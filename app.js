@@ -1,9 +1,10 @@
 import {
   Chess, CATS, ORDER, pieceImg, badge, esc, fmtSan, parseGame, winPct, fmtEval, pvToSan,
   playerAccuracy, analyzeGame, jobs, ccFetch, ccArchivesUrl, ccSide, ccOutcome, CC_TIME, ENGINE, explainMove,
-  loadServerIndex, fetchServerGame,
+  loadServerIndex, fetchServerGame, auth, api,
 } from './core.js';
 import { initStats, showStats } from './stats.js';
+import { initConta } from './conta.js';
 
 const $ = s => document.querySelector(s);
 
@@ -645,11 +646,8 @@ function markCcList() {
 
 async function refreshServer() {
   // Página aberta = você provavelmente está jogando: pede ao servidor para olhar o Chess.com agora.
+  if (auth.token() && document.visibilityState === 'visible') api('minhas-contas/atualizar', { method: 'POST' });
   const me = (localStorage.getItem('ccUser') || '').toLowerCase();
-  if (me && document.visibilityState === 'visible') {
-    fetch(`api/contas/${encodeURIComponent(me)}/atualizar`, { method: 'POST', headers: { 'Content-Type': 'application/json' } })
-      .catch(() => { /* sem servidor: tudo bem */ });
-  }
   const list = await loadServerIndex();
   serverByUrl = new Map(list.map(e => [e.url, e]));
   markCcList();
@@ -671,7 +669,7 @@ function showToast(e, count) {
   const res = { V: 'Vitória', E: 'Empate', D: 'Derrota' }[e.resultado] || '';
   const bad = (e.contagem?.capivarada || 0) + (e.contagem?.erro || 0);
   t.innerHTML = `<div class="toast-head"><span class="cc-res ${e.resultado}">${e.resultado}</span>
-      <div><b>Partida analisada</b><div class="muted small">${res} contra ${esc(e.adversario)} · ${CC_TIME[e.ritmo] || e.ritmo}</div></div>
+      <div><b>Partida analisada</b><div class="muted small">${res} contra ${esc(e.adversario)} · ${esc(CC_TIME[e.ritmo] || e.ritmo || '')}</div></div>
       <button class="toast-x" title="Fechar">×</button></div>
     <div class="toast-body">Precisão <b>${e.precisao ?? '–'}%</b> · ${bad} erro(s) grave(s)${count > 1 ? ` · +${count - 1} outra(s)` : ''}</div>
     <button class="btn primary toast-open">Ver análise</button>`;
@@ -735,6 +733,11 @@ if (savedUser) $('#ccUser').value = savedUser;
 if (location.protocol === 'file:') $('#fileWarn').hidden = false;
 
 initStats({ openGame, topProgress, accColor, notationPt: () => state.pt });
+initConta();
+// Entrou, saiu ou mudou as contas: recarrega as análises do servidor (sem avisar das antigas).
+const recarregarServidor = () => { seenHashes = null; refreshServer(); };
+window.addEventListener('auth-mudou', recarregarServidor);
+window.addEventListener('contas-mudaram', recarregarServidor);
 refreshServer();
 setInterval(refreshServer, 60000);
 buildMoves();

@@ -59,24 +59,44 @@ Em `config.json`: `nivel` é a força do motor (`rapida`, `normal`, `forte`, `ma
 `diasParaTras` diz até quantos dias atrás buscar na primeira vez, `analisadores` é quantas
 partidas analisar ao mesmo tempo (um núcleo cada). O log fica em `data/servidor.log`.
 
+### Conta e login
+
+As análises automáticas do servidor ficam atrás de login. Clique em **Entrar** no topo, crie
+a conta e adicione o seu usuário do Chess.com. Sem login, a análise no navegador (colar PGN e
+importar do Chess.com) funciona igual.
+
+- A senha é guardada só como hash scrypt. O login devolve um **token de acesso** (30 dias), que
+  a página manda no cabeçalho `Authorization: Bearer ...`. O banco guarda só o SHA-256 do token.
+- Há limite de tentativas: 5 por e-mail e 20 por IP a cada 15 minutos.
+- Cada usuário só vê as partidas das contas do Chess.com ligadas a ele (no máximo 5 contas).
+- Os cabeçalhos de segurança são CSP restrita, `frame-ancestors 'none'`, `no-referrer`,
+  COOP e COEP.
+
 ### API
 
-| Rota | O que devolve |
-|---|---|
-| `GET /api/partidas?usuario=x` | Partidas analisadas (precisão, contagem por categoria...) |
-| `GET /api/partidas/<hash>` | Análise completa de uma partida |
-| `GET /api/estatisticas/<usuario>` | Erros graves e precisão por fase e por peça |
-| `GET /api/estado` | Fila, workers, cache e pedidos ao Chess.com |
-| `POST /api/contas` `{"apelido": "x"}` | Passa a acompanhar uma conta |
-| `POST /api/contas/<usuario>/atualizar` | Consulta o Chess.com agora |
+Tudo, menos cadastro e login, exige `Authorization: Bearer <token>`.
 
-O servidor só escuta em `localhost`. Os POST exigem JSON vindo da própria página.
+| Rota | O que faz |
+|---|---|
+| `POST /api/auth/cadastro` `{email, senha, nome}` | Cria a conta e devolve o token |
+| `POST /api/auth/entrar` `{email, senha}` | Devolve um token novo |
+| `POST /api/auth/sair` · `POST /api/auth/sair-de-todos` | Apaga o token atual, ou todos |
+| `POST /api/auth/senha` `{senhaAtual, novaSenha}` | Troca a senha e desconecta os outros aparelhos |
+| `GET /api/auth/eu` | Usuário e contas ligadas |
+| `POST /api/contas` `{apelido}` · `DELETE /api/contas/<apelido>` | Liga ou desliga uma conta do Chess.com |
+| `GET /api/partidas?usuario=x` | Partidas analisadas das suas contas |
+| `GET /api/partidas/<hash>` | Análise completa (só se uma conta sua jogou a partida) |
+| `GET /api/estatisticas/<apelido>` | Erros graves e precisão por fase e por peça |
+| `GET /api/estado` | Fila, workers e as suas contas |
+| `POST /api/minhas-contas/atualizar` | Consulta o Chess.com agora |
+
+O servidor só escuta em `localhost`. POST e DELETE exigem JSON vindo da própria página.
 
 ## Testes
 
 `npm test` roda os testes de `tests/`: leitura de PGN, classificação, explicações, precisão,
-fila, coletor (com um Chess.com de mentira), workers (com um motor de mentira) e a segurança
-do HTTP.
+fila, coletor (com um Chess.com de mentira), workers (com um motor de mentira), segurança do
+HTTP e o login (força bruta, tokens vencidos e um usuário tentando ver dados de outro).
 
 ## Arquivos
 
@@ -86,7 +106,9 @@ do HTTP.
 | `core.js` | Regras compartilhadas por página e servidor: PGN, classificação, explicações, precisão |
 | `app.js` | Tela de análise |
 | `stats.js` | Tela de estatísticas |
-| `servidor/` | Servidor: HTTP, banco, coletor, workers, motor nativo e scripts do agendador |
+| `conta.js` | Janela de login e da conta |
+| `servidor/` | Servidor: HTTP, login (`auth.js`), banco, coletor, workers, motor nativo e scripts do agendador |
+| `docs/tasks/` | Backlog e tarefas detalhadas |
 | `tests/` | Testes (`node --test`) |
 | `engine/` | Stockfish 19 Lite (WebAssembly) para o navegador; `engine/nativo/` é baixado (fora do git) |
 | `sw.js` | Só desinstala o service worker antigo (o isolamento agora vem do servidor) |

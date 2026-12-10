@@ -656,24 +656,68 @@ function saveCache(game, rank) {
   }
 }
 
+/* ------------------------------------------------------------------ */
+/* API do servidor (login por token)                                   */
+/* ------------------------------------------------------------------ */
+// O token fica no localStorage; a CSP do servidor é o que protege contra XSS.
+const TOKEN_KEY = 'xaToken';
+export const auth = {
+  token: () => (LS ? LS.getItem(TOKEN_KEY) : null),
+  salvar(token, usuario) {
+    if (!LS) return;
+    LS.setItem(TOKEN_KEY, token);
+    LS.setItem('xaUsuario', JSON.stringify(usuario || null));
+    avisarAuth();
+  },
+  usuario() { try { return JSON.parse(LS.getItem('xaUsuario')); } catch { return null; } },
+  // Só atualiza nome/e-mail guardados (sem avisar que o login mudou).
+  guardarUsuario(usuario) { if (LS) LS.setItem('xaUsuario', JSON.stringify(usuario || null)); },
+  limpar() {
+    if (!LS) return;
+    const tinha = LS.getItem(TOKEN_KEY);
+    LS.removeItem(TOKEN_KEY);
+    LS.removeItem('xaUsuario');
+    if (tinha) avisarAuth();
+  },
+};
+function avisarAuth() { if (IN_BROWSER) window.dispatchEvent(new CustomEvent('auth-mudou')); }
+
+// fetch para a nossa API: põe o token e, se o servidor disser 401, sai da conta.
+// json: corpo a enviar como JSON. Retorna { ok, status, dados }.
+export async function api(caminho, { method, json } = {}) {
+  const headers = {};
+  const token = auth.token();
+  if (token) headers.Authorization = 'Bearer ' + token;
+  const m = method || (json !== undefined ? 'POST' : 'GET');
+  if (m !== 'GET') headers['Content-Type'] = 'application/json';
+  let r;
+  try {
+    r = await fetch('api/' + caminho, { method: m, headers, cache: 'no-store',
+      body: json !== undefined ? JSON.stringify(json) : undefined });
+  } catch { return { ok: false, status: 0, dados: { erro: 'Sem conexão com o servidor.' } }; }
+  if (r.status === 401 && token) auth.limpar();
+  let dados = null;
+  try { dados = r.status === 204 ? null : await r.json(); } catch { /* sem corpo */ }
+  return { ok: r.ok, status: r.status, dados };
+}
+
 // Análises feitas pelo servidor (servidor/servidor.js): /api/partidas lista o que já está pronto.
 let serverIndex = new Map();   // hash -> entrada do índice
 export async function loadServerIndex() {
-  if (!IN_BROWSER) return [];
+  if (!IN_BROWSER || !auth.token()) { serverIndex = new Map(); return []; }
   try {
-    const r = await fetch('api/partidas', { cache: 'no-cache' });
-    if (!r.ok) return [];
-    const idx = await r.json();
-    const list = idx.partidas || [];
+    const r = await api('partidas');
+    if (!r.ok) { serverIndex = new Map(); return []; }
+    const list = r.dados.partidas || [];
     serverIndex = new Map(list.map(e => [e.hash, e]));
     return list;
   } catch { return []; }
 }
 
 export async function fetchServerGame(hash) {
-  const r = await fetch(`api/partidas/${encodeURIComponent(hash)}`, { cache: 'no-cache' });
-  if (!r.ok) throw new Error('Análise não encontrada no servidor.');
-  return r.json();
+  const r = await api(`partidas/${encodeURIComponent(hash)}`);
+  if (!r.ok) throw new Error(r.status === 401 ? 'Entre na sua conta para ver esta análise.' : 'Análise não encontrada no servidor.');
+  return r.dados;
 }
 
 async function loadServer(game, minRank) {
