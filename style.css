@@ -428,6 +428,17 @@ select {
 .mv.empty:hover { background: none; }
 .moves .hint { color: var(--muted); padding: 10px; font-size: 14px; }
 
+/* botão de som */
+.som-btn {
+  display: grid; place-items: center; width: 38px; height: 38px; padding: 0; border-radius: 10px;
+  border: 1px solid var(--line); background: #1a1c20; color: var(--muted); cursor: pointer;
+}
+.som-btn:hover { color: var(--text); }
+.som-btn svg { width: 20px; height: 20px; fill: currentColor; }
+.som-btn .i-mudo { display: none; }
+.som-btn.mudo .i-som { display: none; }
+.som-btn.mudo .i-mudo { display: block; }
+
 /* ---------- Telas ---------- */
 .topbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .views { display: flex; gap: 4px; padding: 4px; background: #1a1c20; border-radius: 12px; border: 1px solid var(--line); }
@@ -639,18 +650,25 @@ button.conta-estrela:hover { color: #e8b53f; background: rgba(232,181,63,.12); }
 .tr-contexto { margin-top: 6px !important; white-space: normal !important; }
 .tr-contexto b { color: var(--text) !important; }
 
-/* tabuleiro clicável */
-.board.clicavel:not(.travado) .sq { cursor: pointer; }
+/* casas marcadas (Treino) */
 .board .sq.ultimo::after { content: ""; position: absolute; inset: 0; background: rgba(242,207,91,.42); }
-.board .sq.sel::after { content: ""; position: absolute; inset: 0; background: rgba(116,180,72,.55); }
 .board .sq.certo::after { content: ""; position: absolute; inset: 0; background: rgba(124,192,74,.7); }
 .board .sq.errado::after { content: ""; position: absolute; inset: 0; background: rgba(224,83,63,.65); }
-.board .alvo {
-  position: absolute; left: 50%; top: 50%; width: 30%; height: 30%; translate: -50% -50%; z-index: 1;
-  border-radius: 50%; background: rgba(20,30,20,.28); pointer-events: none;
-}
-.board .alvo.captura { width: 88%; height: 88%; background: none; border: calc(100cqw / 8 * .08) solid rgba(20,30,20,.28); }
 .board .coord { z-index: 1; }
+
+/* mover peças: arrastar ou clicar (tabuleiro.js) */
+.mov-marcas { position: absolute; inset: 0; pointer-events: none; }
+.mov-sel, .mov-alvo { position: absolute; top: 0; left: 0; width: 12.5%; height: 12.5%; }
+.mov-sel { background: rgba(116,180,72,.5); }
+.mov-alvo::after {
+  content: ""; position: absolute; left: 35%; top: 35%; width: 30%; height: 30%; border-radius: 50%;
+  background: rgba(20,30,20,.3);
+}
+.mov-alvo.captura::after { left: 4%; top: 4%; width: 92%; height: 92%; box-sizing: border-box; background: none;
+  border: calc(100cqw / 8 * .08) solid rgba(20,30,20,.3); }
+.mov-toque { position: absolute; inset: 0; z-index: 4; touch-action: none; -webkit-tap-highlight-color: transparent; }
+.board.movel:not(.travado) .mov-toque { cursor: pointer; }
+.piece.arrastando { transition: none !important; z-index: 3; scale: 1.12; filter: drop-shadow(0 8px 10px rgba(0,0,0,.35)); cursor: grabbing; }
 .promo {
   position: absolute; inset: 0; z-index: 5; display: grid; place-items: center;
   background: rgba(10,12,14,.55); animation: fadeIn .15s ease both;

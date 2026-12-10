@@ -6,6 +6,7 @@ import {
 import { initStats, showStats, carregarEstatisticas } from './stats.js';
 import { initConta } from './conta.js';
 import { initTreino, showTreino, atualizarContador } from './treino.js';
+import { som, tipoDeSom } from './tabuleiro.js';
 
 const $ = s => document.querySelector(s);
 
@@ -528,6 +529,8 @@ function go(i) {
   const revisando = !!state.review;
   state.review = null;   // qualquer navegação comum sai da revisão
   if (n === state.cur && !revisando) return;
+  // som só ao avançar um lance (como numa partida de verdade)
+  if (n === state.cur + 1 && !revisando) som.tocar(tipoDeSom(state.game.moves[n - 1], !!state.game.positions[n].result));
   state.cur = n;
   render(true);
 }
@@ -606,6 +609,15 @@ $('#btnNext').onclick = nav(() => go(state.cur + 1));
 $('#btnLast').onclick = nav(() => go(Infinity));
 $('#btnPlay').onclick = togglePlay;
 $('#btnFlip').onclick = () => { state.flipped = !state.flipped; render(false); };
+function mostrarSom() {
+  const ligado = som.ligado();
+  const b = $('#btnSom');
+  b.classList.toggle('mudo', !ligado);
+  b.setAttribute('aria-pressed', String(ligado));
+  b.title = `Som dos lances: ${ligado ? 'ligado' : 'desligado'}`;
+}
+$('#btnSom').onclick = () => { if (som.alternar()) som.tocar('lance'); mostrarSom(); };
+mostrarSom();
 $('#rvPrev').onclick = () => irMomento(state.review ? state.review.idx - 1 : 0);
 $('#rvNext').onclick = () => {
   const rv = momentoAtual();

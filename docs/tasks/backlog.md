@@ -12,7 +12,7 @@ para todas.
 |---|---|---|---|
 | 1 | ⭐ Puzzles com os seus erros (revisão espaçada) | `xadrez-puzzles` | **feito** |
 | 2 | ⭐ Revisão por momentos-chave | `xadrez-momentos-chave` | **feito** |
-| 4 | Tabuleiro interativo: arrastar, sons, variantes, jogar contra o Stockfish | `xadrez-tabuleiro-interativo` | a fazer |
+| 4 | Tabuleiro interativo: arrastar, sons, variantes, jogar contra o Stockfish | `xadrez-tabuleiro-interativo` | fase 1 feita (arrastar, clicar, sons); faltam variantes (2) e jogar contra o Stockfish (3) |
 | 5 | Lances de teoria (📖) e saída da teoria | `xadrez-teoria-aberturas` | a fazer |
 | 6 | Mais táticas com nome (cravada, descoberto, sobrecarga, corredor) | `xadrez-taticas` | a fazer |
 | 7 | Estatísticas avançadas: relógio, conversão de vantagem, evolução | `xadrez-estatisticas-avancadas` | a fazer |
@@ -21,8 +21,8 @@ para todas.
 | 10 | Suporte ao Lichess | `xadrez-lichess` | a fazer |
 | 3 | Aviso no Discord + relatório semanal (por último, a pedido) | `xadrez-aviso-discord` | a fazer |
 
-O puzzle (1) já fez o clique para mover, em `tabuleiro.js` (só lances legais, escolha de
-promoção, setas): a tarefa 4 reaproveita esse módulo e soma o arrastar.
+Mover peças fica em `tabuleiro.js`: `ligarMovimento()` é uma camada que se encaixa em qualquer
+tabuleiro (arrastar e clicar, mouse e toque, promoção); `criarTabuleiro()` é o tabuleiro do Treino.
 
 ## Infraestrutura (depois)
 

@@ -1,36 +1,275 @@
-// Tabuleiro clicável: mostra uma posição e deixa fazer um lance legal, com escolha de promoção.
-// Clique na peça, depois na casa de destino (ou clique de novo na peça para desmarcar).
-// Feito para os puzzles; a tarefa do tabuleiro interativo pode reaproveitar (e somar o arrastar).
+// Tabuleiro: mover peças (arrastar ou clicar origem + destino, com mouse ou toque), promoção e sons.
 //
-//   const tab = criarTabuleiro(elemento, { aoMover: uci => ... });
-//   tab.posicao(fen, { virado, ultimo: { from, to } });   tab.travar(false);
-//   tab.jogar('e2e4');   tab.setas([{ from, to, cor }]);   tab.marcar({ e4: 'certo' });
-import { Chess, pieceImg } from './core.js';
+// Duas peças:
+//   ligarMovimento(board, opcoes)  camada que se encaixa em qualquer tabuleiro que tenha .squares e
+//                                  .pieces (a análise usa no tabuleiro dela; os puzzles, abaixo)
+//   criarTabuleiro(el, opcoes)     tabuleiro completo e simples (casas, peças, setas), usado no Treino
+// E as funções puras (sem DOM, testadas em tests/tabuleiro.test.js) e os sons (WebAudio, sem arquivos).
+import { Chess, pieceImg, PIECE_NAME } from './core.js';
 
 const COLUNAS = 'abcdefgh';
 const PROMOCOES = ['q', 'r', 'b', 'n'];
-const NOME_PROMO = { q: 'Dama', r: 'Torre', b: 'Bispo', n: 'Cavalo' };
+const NOME_COR = { w: 'branco', b: 'preto' };
+const LS = typeof localStorage !== 'undefined' ? localStorage : null;
 
+/* ------------------------------------------------------------------ */
+/* Funções puras                                                       */
+/* ------------------------------------------------------------------ */
+// Destinos legais de uma casa (as 4 promoções viram um destino só).
+export function lancesDaCasa(fen, sq) {
+  let lista;
+  try { lista = new Chess(fen).moves({ square: sq, verbose: true }); } catch { return []; }
+  const porDestino = new Map();
+  for (const m of lista) {
+    const d = porDestino.get(m.to) || { to: m.to, captura: false, promocao: false };
+    if (m.captured) d.captura = true;
+    if (m.promotion) d.promocao = true;
+    porDestino.set(m.to, d);
+  }
+  return [...porDestino.values()];
+}
+
+export const precisaPromocao = (fen, from, to) => lancesDaCasa(fen, from).some(m => m.to === to && m.promocao);
+
+// Casa debaixo de um ponto do tabuleiro (fx, fy de 0 a 1 a partir do canto de cima à esquerda).
+export function casaDoPonto(fx, fy, virado) {
+  if (!(fx >= 0 && fx < 1 && fy >= 0 && fy < 1)) return null;
+  const x = Math.floor(fx * 8), y = Math.floor(fy * 8);
+  const f = virado ? 7 - x : x, fileira = virado ? y + 1 : 8 - y;
+  return COLUNAS[f] + fileira;
+}
+
+// Posição de uma casa na tela (coluna e linha de 0 a 7).
+export function xyDaCasa(sq, virado) {
+  const f = sq.charCodeAt(0) - 97, r = +sq[1] - 1;
+  return virado ? [7 - f, r] : [f, 7 - r];
+}
+
+// Que som tocar para um lance: { san, captured } do chess.js; fim = a partida acabou.
+export function tipoDeSom(lance, fim = false) {
+  if (!lance) return null;
+  if (fim || lance.san.includes('#')) return 'fim';
+  if (lance.san.includes('+')) return 'xeque';
+  if (lance.captured) return 'captura';
+  return 'lance';
+}
+
+/* ------------------------------------------------------------------ */
+/* Sons (WebAudio): gerados na hora, sem arquivos                      */
+/* ------------------------------------------------------------------ */
+let audioCtx = null;
+function audio() {
+  if (typeof window === 'undefined') return null;
+  if (!audioCtx) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    audioCtx = new AC();
+  }
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+  return audioCtx;
+}
+
+// "toc" de madeira: ruído curto passando por um filtro
+function toc(ac, t, freq, dur, vol) {
+  const n = Math.floor(ac.sampleRate * dur);
+  const buf = ac.createBuffer(1, n, ac.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n) ** 4;
+  const src = ac.createBufferSource();
+  src.buffer = buf;
+  const filtro = ac.createBiquadFilter();
+  filtro.type = 'bandpass'; filtro.frequency.value = freq; filtro.Q.value = 1.4;
+  const ganho = ac.createGain();
+  ganho.gain.value = vol;
+  src.connect(filtro).connect(ganho).connect(ac.destination);
+  src.start(t);
+}
+
+function tom(ac, t, freq, dur, vol) {
+  const o = ac.createOscillator();
+  o.type = 'triangle'; o.frequency.value = freq;
+  const g = ac.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(vol, t + 0.01);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g).connect(ac.destination);
+  o.start(t); o.stop(t + dur + 0.02);
+}
+
+const SONS = {
+  lance: (ac, t) => toc(ac, t, 1500, 0.06, 1.2),
+  captura: (ac, t) => { toc(ac, t, 850, 0.08, 1.5); toc(ac, t + 0.045, 1400, 0.06, 0.9); },
+  xeque: (ac, t) => { toc(ac, t, 1500, 0.06, 1); tom(ac, t + 0.03, 880, 0.2, 0.12); },
+  fim: (ac, t) => [523.25, 659.25, 783.99].forEach((f, i) => tom(ac, t + i * 0.12, f, 0.4, 0.13)),
+};
+
+export const som = {
+  ligado: () => !LS || LS.getItem('xaSom') !== '0',
+  alternar() {
+    const novo = !som.ligado();
+    if (LS) LS.setItem('xaSom', novo ? '1' : '0');
+    return novo;
+  },
+  tocar(tipo) {
+    if (!tipo || !SONS[tipo] || !som.ligado()) return;
+    try { const ac = audio(); if (ac) SONS[tipo](ac, ac.currentTime + 0.005); } catch { /* sem som: segue */ }
+  },
+};
+
+/* ------------------------------------------------------------------ */
+/* Camada de movimento: arrastar e clicar, em qualquer tabuleiro        */
+/* ------------------------------------------------------------------ */
+// opcoes:
+//   fen()        posição atual        virado()   tabuleiro girado?
+//   ativo()      pode mexer agora?    aoMover(uci)  lance escolhido (o chamador decide o que fazer)
+//   pecaEl(sq)   elemento da peça na casa (para arrastar; sem ele, só clique)
+export function ligarMovimento(board, { fen, virado = () => false, ativo = () => true, aoMover, pecaEl = () => null }) {
+  const marcas = document.createElement('div');
+  marcas.className = 'mov-marcas';
+  const toque = document.createElement('div');
+  toque.className = 'mov-toque';
+  const promo = document.createElement('div');
+  promo.className = 'promo';
+  promo.hidden = true;
+  board.querySelector('.squares').after(marcas);   // marcas ficam embaixo das peças
+  board.append(toque, promo);                      // a camada de toque fica por cima de tudo
+  board.classList.add('movel');
+
+  let sel = null, alvos = [], arr = null;
+  const pos = sq => { const [x, y] = xyDaCasa(sq, virado()); return `translate(${x * 100}%, ${y * 100}%)`; };
+
+  function desenhar() {
+    marcas.innerHTML = sel
+      ? `<div class="mov-sel" style="transform:${pos(sel)}"></div>`
+        + alvos.map(a => `<div class="mov-alvo${a.captura ? ' captura' : ''}" style="transform:${pos(a.to)}"></div>`).join('')
+      : '';
+  }
+  function selecionar(sq) {
+    sel = sq;
+    alvos = sq ? lancesDaCasa(fen(), sq) : [];
+    desenhar();
+  }
+  function casa(e) {
+    const r = board.getBoundingClientRect();
+    return casaDoPonto((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height, virado());
+  }
+  function pecaEm(sq) { try { return new Chess(fen()).get(sq); } catch { return null; } }
+
+  // põe a peça na casa sem animar (ao soltar o arraste, ela já está lá)
+  function colocar(el, sq) {
+    el.style.transition = 'none';
+    el.style.transform = pos(sq);
+    void el.offsetWidth;
+    el.style.transition = '';
+  }
+
+  function concluir(from, to, el) {
+    if (precisaPromocao(fen(), from, to)) return escolherPromocao(from, to, el);
+    if (el) colocar(el, to);
+    selecionar(null);
+    aoMover(from + to);
+  }
+
+  function escolherPromocao(from, to, el) {
+    if (el) colocar(el, to);
+    const cor = fen().split(' ')[1];
+    promo.innerHTML = `<div class="promo-caixa" role="dialog" aria-label="Promover o peão">
+      <span>Promover para</span>
+      <div>${PROMOCOES.map(t => `<button type="button" data-promo="${t}" title="${PIECE_NAME[t]}">
+        <img src="${pieceImg(cor, t)}" alt="${PIECE_NAME[t]}"></button>`).join('')}</div>
+      <button type="button" class="promo-cancelar" data-promo="">Cancelar</button></div>`;
+    promo.hidden = false;
+    promo.onclick = e => {
+      const b = e.target.closest('[data-promo]');
+      if (!b && e.target !== promo) return;
+      promo.hidden = true;
+      promo.innerHTML = '';
+      selecionar(null);
+      if (b && b.dataset.promo) aoMover(from + to + b.dataset.promo);
+      else if (el) el.style.transform = pos(from);   // desistiu: a peça volta
+    };
+    promo.querySelector('button').focus();
+  }
+
+  function moverPeca(e) {
+    const r = board.getBoundingClientRect(), lado = r.width / 8;
+    arr.el.style.transform = `translate(${e.clientX - r.left - lado / 2}px, ${e.clientY - r.top - lado / 2}px)`;
+  }
+
+  toque.addEventListener('pointerdown', e => {
+    if (!ativo() || !promo.hidden || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    const sq = casa(e);
+    if (!sq) return;
+    e.preventDefault();
+    if (sel && sq !== sel && alvos.some(a => a.to === sq)) return concluir(sel, sq, null);   // clique no destino
+    const p = pecaEm(sq);
+    if (!p || p.color !== fen().split(' ')[1]) return selecionar(null);
+    const jaSel = sel === sq;
+    selecionar(sq);
+    arr = { from: sq, el: pecaEl(sq), x0: e.clientX, y0: e.clientY, movendo: false, jaSel, id: e.pointerId };
+    toque.setPointerCapture(e.pointerId);
+  });
+
+  toque.addEventListener('pointermove', e => {
+    if (!arr || e.pointerId !== arr.id || !arr.el) return;
+    if (!arr.movendo) {
+      if (Math.hypot(e.clientX - arr.x0, e.clientY - arr.y0) < 5) return;
+      arr.movendo = true;
+      arr.el.classList.add('arrastando');
+    }
+    moverPeca(e);
+  });
+
+  toque.addEventListener('pointerup', e => {
+    if (!arr || e.pointerId !== arr.id) return;
+    const a = arr;
+    arr = null;
+    if (!a.movendo) { if (a.jaSel) selecionar(null); return; }   // clicou de novo na peça: desmarca
+    a.el.classList.remove('arrastando');
+    const sq = casa(e);
+    if (sq && sq !== a.from && alvos.some(x => x.to === sq)) concluir(a.from, sq, a.el);
+    else a.el.style.transform = pos(a.from);   // lance ilegal ou fora do tabuleiro: volta
+  });
+
+  toque.addEventListener('pointercancel', () => {
+    if (arr && arr.el) { arr.el.classList.remove('arrastando'); arr.el.style.transform = pos(arr.from); }
+    arr = null;
+  });
+
+  return {
+    limpar() {
+      if (arr && arr.el) arr.el.classList.remove('arrastando');
+      arr = null;
+      promo.hidden = true;
+      selecionar(null);
+    },
+    redesenhar: desenhar,   // depois de virar o tabuleiro
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Tabuleiro completo e simples (Treino)                               */
+/* ------------------------------------------------------------------ */
+//   const tab = criarTabuleiro(elemento, { aoMover: uci => ... });
+//   tab.posicao(fen, { virado, ultimo: { from, to } });   tab.travar(false);
+//   tab.jogar('e2e4');   tab.setas([{ from, to, cor }]);   tab.marcar({ e4: 'certo' });
 export function criarTabuleiro(el, { aoMover = () => {} } = {}) {
-  el.classList.add('board', 'clicavel');
+  el.classList.add('board');
   el.innerHTML = `<div class="squares"></div><div class="pieces"></div>
-    <svg class="arrows" viewBox="0 0 8 8" aria-hidden="true"></svg><div class="promo" hidden></div>`;
+    <svg class="arrows" viewBox="0 0 8 8" aria-hidden="true"></svg>`;
   const casasEl = el.querySelector('.squares');
   const pecasEl = el.querySelector('.pieces');
   const setasEl = el.querySelector('.arrows');
-  const promoEl = el.querySelector('.promo');
 
-  const st = { chess: new Chess(), virado: false, sel: null, travado: true, ultimo: null, marcas: {}, setas: [] };
+  const st = { chess: new Chess(), virado: false, travado: true, ultimo: null, marcas: {}, setas: [] };
+  const mov = ligarMovimento(el, {
+    fen: () => st.chess.fen(), virado: () => st.virado, ativo: () => !st.travado, aoMover,
+    pecaEl: sq => pecasEl.querySelector(`.piece[data-sq="${sq}"]`),
+  });
 
-  const xy = sq => {
-    const f = sq.charCodeAt(0) - 97, r = +sq[1] - 1;
-    return st.virado ? [7 - f, r] : [f, 7 - r];
-  };
-  const translate = sq => { const [x, y] = xy(sq); return `translate(${x * 100}%, ${y * 100}%)`; };
-  const lancesDe = sq => st.chess.moves({ square: sq, verbose: true });
+  const translate = sq => { const [x, y] = xyDaCasa(sq, st.virado); return `translate(${x * 100}%, ${y * 100}%)`; };
 
   function desenharCasas() {
-    const alvos = new Map(st.sel ? lancesDe(st.sel).map(m => [m.to, !!m.captured]) : []);
     let html = '';
     for (let r = 0; r < 8; r++) {
       for (let c = 0; c < 8; c++) {
@@ -39,13 +278,13 @@ export function criarTabuleiro(el, { aoMover = () => {} } = {}) {
         const sq = COLUNAS[f] + fileira;
         const cls = ['sq', (f + fileira) % 2 === 1 ? 'dark' : 'light'];
         if (st.ultimo && (sq === st.ultimo.from || sq === st.ultimo.to)) cls.push('ultimo');
-        if (sq === st.sel) cls.push('sel');
         if (st.marcas[sq]) cls.push(st.marcas[sq]);
+        const p = st.chess.get(sq);
+        const rotulo = p ? `${sq}: ${PIECE_NAME[p.type].toLowerCase()} ${NOME_COR[p.color]}` : sq;
         let dentro = '';
-        if (alvos.has(sq)) dentro += `<span class="${alvos.get(sq) ? 'alvo captura' : 'alvo'}"></span>`;
         if (c === 0) dentro += `<span class="coord rank">${fileira}</span>`;
         if (r === 7) dentro += `<span class="coord file">${COLUNAS[f]}</span>`;
-        html += `<div class="${cls.join(' ')}" data-sq="${sq}">${dentro}</div>`;
+        html += `<div class="${cls.join(' ')}" aria-label="${rotulo}">${dentro}</div>`;
       }
     }
     casasEl.innerHTML = html;
@@ -59,6 +298,8 @@ export function criarTabuleiro(el, { aoMover = () => {} } = {}) {
         const d = document.createElement('div');
         d.className = 'piece';
         d.dataset.sq = p.square;
+        d.setAttribute('role', 'img');
+        d.setAttribute('aria-label', `${PIECE_NAME[p.type]} ${NOME_COR[p.color]} em ${p.square}`);
         d.style.backgroundImage = `url(${pieceImg(p.color, p.type)})`;
         d.style.transform = translate(p.square);
         pecasEl.appendChild(d);
@@ -66,14 +307,8 @@ export function criarTabuleiro(el, { aoMover = () => {} } = {}) {
     }
   }
 
-  function desenharSetas() {
-    setasEl.innerHTML = st.setas.map(s => `<path d="${caminhoSeta(s.from, s.to)}" fill="${s.cor}"/>`).join('');
-  }
-
-  function desenhar() { desenharCasas(); desenharPecas(); desenharSetas(); }
-
   function caminhoSeta(from, to) {
-    const [fx, fy] = xy(from), [tx, ty] = xy(to);
+    const [fx, fy] = xyDaCasa(from, st.virado), [tx, ty] = xyDaCasa(to, st.virado);
     const x1 = fx + 0.5, y1 = fy + 0.5, x2 = tx + 0.5, y2 = ty + 0.5;
     const len = Math.hypot(x2 - x1, y2 - y1);
     const ux = (x2 - x1) / len, uy = (y2 - y1) / len, px = -uy, py = ux;
@@ -88,72 +323,29 @@ export function criarTabuleiro(el, { aoMover = () => {} } = {}) {
     ];
     return 'M' + pts.map(p => p.map(v => v.toFixed(3)).join(',')).join(' L') + ' Z';
   }
-
-  /* ---------------- clique para mover ---------------- */
-  function clicar(sq) {
-    if (st.travado) return;
-    if (st.sel && st.sel !== sq) {
-      const possiveis = lancesDe(st.sel).filter(m => m.to === sq);
-      if (possiveis.length) {
-        if (possiveis.some(m => m.promotion)) return escolherPromocao(st.sel, sq);
-        return enviar(st.sel + sq);
-      }
-    }
-    const p = st.chess.get(sq);
-    st.sel = p && p.color === st.chess.turn() && sq !== st.sel ? sq : null;
-    desenharCasas();
+  function desenharSetas() {
+    setasEl.innerHTML = st.setas.map(s => `<path d="${caminhoSeta(s.from, s.to)}" fill="${s.cor}"/>`).join('');
   }
 
-  function enviar(uci) {
-    st.sel = null;
-    desenharCasas();
-    aoMover(uci);
-  }
-
-  function escolherPromocao(from, to) {
-    const cor = st.chess.turn();
-    promoEl.innerHTML = `<div class="promo-caixa" role="dialog" aria-label="Promover o peão">
-      <span>Promover para</span>
-      <div>${PROMOCOES.map(t => `<button type="button" data-promo="${t}" title="${NOME_PROMO[t]}">
-        <img src="${pieceImg(cor, t)}" alt="${NOME_PROMO[t]}"></button>`).join('')}</div>
-      <button type="button" class="promo-cancelar" data-promo="">Cancelar</button></div>`;
-    promoEl.hidden = false;
-    promoEl.onclick = e => {
-      const b = e.target.closest('[data-promo]');
-      if (!b && e.target !== promoEl) return;
-      promoEl.hidden = true;
-      promoEl.innerHTML = '';
-      if (b && b.dataset.promo) enviar(from + to + b.dataset.promo);
-      else { st.sel = null; desenharCasas(); }
-    };
-    promoEl.querySelector('button').focus();
-  }
-
-  casasEl.addEventListener('click', e => {
-    const d = e.target.closest('[data-sq]');
-    if (d) clicar(d.dataset.sq);
-  });
-
-  /* ---------------- o que a tela usa ---------------- */
   return {
     posicao(fen, { virado = st.virado, ultimo = null } = {}) {
       st.chess = new Chess(fen);
-      Object.assign(st, { virado, ultimo, sel: null, marcas: {}, setas: [] });
-      promoEl.hidden = true;
-      desenhar();
+      Object.assign(st, { virado, ultimo, marcas: {}, setas: [] });
+      mov.limpar();
+      desenharCasas(); desenharPecas(); desenharSetas();
     },
     travar(sim) {
       st.travado = !!sim;
       el.classList.toggle('travado', st.travado);
-      if (st.travado && st.sel) { st.sel = null; desenharCasas(); }
+      if (st.travado) mov.limpar();
     },
-    // Faz o lance no tabuleiro, com a peça deslizando até a casa.
+    // Faz o lance no tabuleiro (a peça desliza até a casa) e toca o som.
     jogar(uci) {
       const from = uci.slice(0, 2), to = uci.slice(2, 4);
       let mv;
       try { mv = st.chess.move({ from, to, promotion: uci[4] }); } catch { return false; }
       st.ultimo = { from, to };
-      st.sel = null;
+      mov.limpar();
       desenharCasas();
       const peca = pecasEl.querySelector(`.piece[data-sq="${from}"]`);
       pecasEl.querySelectorAll(`.piece[data-sq="${to}"]`).forEach(p => p.remove());
@@ -162,6 +354,7 @@ export function criarTabuleiro(el, { aoMover = () => {} } = {}) {
         peca.style.transform = translate(to);
         setTimeout(desenharPecas, 220);   // depois de deslizar: roque, en passant e promoção certos
       } else desenharPecas();
+      som.tocar(tipoDeSom(mv, st.chess.isGameOver()));
       return mv;
     },
     setas(lista) { st.setas = lista || []; desenharSetas(); },
