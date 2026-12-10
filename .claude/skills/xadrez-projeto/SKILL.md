@@ -5,8 +5,13 @@ description: Mapa e regras do analisador de xadrez (c:\xampp\htdocs\Xadrez): ser
 
 # Analisador de Xadrez: mapa e regras
 
-Converse em português do Brasil, com termos simples. O backlog fica em `docs/tasks/backlog.md`,
-e cada tarefa tem o seu arquivo em `docs/tasks/`. As seções são: Qual o problema,
+Converse em português do Brasil, com termos simples. O backlog fica em `docs/tasks/backlog.md`.
+**Cada tarefa tem uma skill própria** (`xadrez-puzzles`, `xadrez-momentos-chave`,
+`xadrez-aviso-discord`, `xadrez-tabuleiro-interativo`, `xadrez-teoria-aberturas`,
+`xadrez-taticas`, `xadrez-estatisticas-avancadas`, `xadrez-exportar`, `xadrez-app-celular`,
+`xadrez-lichess`, `xadrez-verificar-conta`, `xadrez-estatisticas-servidor`, `xadrez-postgres`,
+`xadrez-workers-redis`, `xadrez-hospedagem`). As funcionalidades vêm antes da infraestrutura.
+As tarefas maiores também têm um arquivo em `docs/tasks/`. As seções são: Qual o problema,
 Como reproduzir, Qual a solução, Como vai ficar, Quais arquivos serão alterados e Como testar.
 Ao terminar uma tarefa, atualize a situação dela no backlog.
 
@@ -73,6 +78,10 @@ Dados em `data/` (fora do git): `xadrez.db` e `servidor.log`. A configuração l
 4. O banco guarda **avaliações do motor**, não classificações. Classificação se recalcula.
 5. Depois de reiniciar o servidor, confira o log e a `/api/estado`. Diga ao usuário o que foi
    e o que **não** foi verificado (por exemplo: "não testei no navegador").
+6. **O usuário testa a tela.** Não abra navegador (nem Chrome headless) sem ele pedir. Rode os
+   testes de código e diga, em passos curtos, o que ele deve conferir na página.
+7. Nunca crie dados de teste no banco real (`data/xadrez.db`). Se for inevitável, use e-mails
+   `@exemplo.invalid` e apague no fim.
 
 ## Commits
 

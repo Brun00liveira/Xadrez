@@ -2,20 +2,42 @@
 
 > Última atualização: 2026-12-10
 
-Ordem sugerida. Cada item tem a sua tarefa detalhada nesta pasta.
+Cada tarefa tem uma **skill** em `.claude/skills/`: num chat novo, chame a skill (por exemplo,
+`/xadrez-puzzles`) e comece por ela. A skill `xadrez-projeto` tem as regras gerais e vale
+para todas.
 
-| # | Tarefa | Situação |
-|---|---|---|
-| 1 | [Login com token de acesso](login-com-token.md) | feito |
-| 1b | [Conta principal do Chess.com](conta-principal.md) | feito |
-| 2 | [Verificar que a conta do Chess.com é da pessoa](verificar-dono-da-conta-chesscom.md) | a fazer |
-| 3 | [Estatísticas calculadas pelo servidor](estatisticas-pelo-servidor.md) | a fazer |
-| 4 | [Migrar do SQLite para o Postgres](migrar-para-postgres.md) | quando hospedar |
-| 5 | [Workers em processos ou máquinas separados (Redis)](fila-redis-workers-separados.md) | quando uma máquina não der conta |
-| 6 | [Hospedar o site para outras pessoas](hospedar-em-servidor.md) | depois de 1, 2 e 4 |
+## Funcionalidades (primeiro)
 
-## Ideias ainda sem tarefa
+| # | Tarefa | Skill | Situação |
+|---|---|---|---|
+| 1 | ⭐ Puzzles com os seus erros (revisão espaçada) | `xadrez-puzzles` | a fazer |
+| 2 | ⭐ Revisão por momentos-chave | `xadrez-momentos-chave` | a fazer |
+| 3 | ⭐ Aviso no Discord + relatório semanal | `xadrez-aviso-discord` | a fazer |
+| 4 | Tabuleiro interativo: arrastar, sons, variantes, jogar contra o Stockfish | `xadrez-tabuleiro-interativo` | a fazer |
+| 5 | Lances de teoria (📖) e saída da teoria | `xadrez-teoria-aberturas` | a fazer |
+| 6 | Mais táticas com nome (cravada, descoberto, sobrecarga, corredor) | `xadrez-taticas` | a fazer |
+| 7 | Estatísticas avançadas: relógio, conversão de vantagem, evolução | `xadrez-estatisticas-avancadas` | a fazer |
+| 8 | Exportar partida (GIF) e posição (imagem) | `xadrez-exportar` | a fazer |
+| 9 | App no celular (PWA) e layout para tela pequena | `xadrez-app-celular` | a fazer |
+| 10 | Suporte ao Lichess | `xadrez-lichess` | a fazer |
 
-- Puzzles com os seus próprios erros (posições da tabela `lances` com classe erro ou capivarada).
-- Revisão dos momentos-chave da partida.
-- Aviso no Telegram quando uma partida termina de ser analisada.
+O puzzle (1) precisa de clique para mover: ele faz o básico, e a tarefa 4 reaproveita (ou o
+contrário, se a 4 vier antes).
+
+## Infraestrutura (depois)
+
+| # | Tarefa | Skill | Detalhe | Situação |
+|---|---|---|---|---|
+| 11 | Verificar que a conta do Chess.com é da pessoa | `xadrez-verificar-conta` | [tarefa](verificar-dono-da-conta-chesscom.md) | a fazer |
+| 12 | Estatísticas calculadas pelo servidor | `xadrez-estatisticas-servidor` | [tarefa](estatisticas-pelo-servidor.md) | a fazer |
+| 13 | Migrar do SQLite para o Postgres | `xadrez-postgres` | [tarefa](migrar-para-postgres.md) | quando hospedar |
+| 14 | Workers em processos ou máquinas separados | `xadrez-workers-redis` | [tarefa](fila-redis-workers-separados.md) | quando uma máquina não der conta |
+| 15 | Hospedar o site para outras pessoas | `xadrez-hospedagem` | [tarefa](hospedar-em-servidor.md) | depois de 11 e 13 |
+
+## Feito
+
+| Tarefa | Detalhe |
+|---|---|
+| Servidor único em Node 22, SQLite, fila, Stockfish nativo, testes | commit `1d7ba00` |
+| Login com token de acesso | [tarefa](login-com-token.md) |
+| Conta principal do Chess.com | [tarefa](conta-principal.md) |
