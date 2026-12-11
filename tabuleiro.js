@@ -45,6 +45,16 @@ export function xyDaCasa(sq, virado) {
   return virado ? [7 - f, r] : [f, 7 - r];
 }
 
+// Casa do rei que está em xeque na posição (o lado que joga), ou null.
+export function casaEmXeque(fen) {
+  let c;
+  try { c = new Chess(fen); } catch { return null; }
+  if (!c.inCheck()) return null;
+  const vez = c.turn();
+  for (const linha of c.board()) for (const p of linha) if (p && p.type === 'k' && p.color === vez) return p.square;
+  return null;
+}
+
 // Que som tocar para um lance: { san, captured } do chess.js; fim = a partida acabou.
 export function tipoDeSom(lance, fim = false) {
   if (!lance) return null;
@@ -69,20 +79,49 @@ function audio() {
   return audioCtx;
 }
 
-// "toc" de madeira: ruído curto passando por um filtro
-function toc(ac, t, freq, dur, vol) {
-  const n = Math.floor(ac.sampleRate * dur);
+// Uma vibração que começa forte e some rápido (com o tom caindo um pouco, como madeira).
+function parcial(ac, destino, t, freq, dur, amp, queda) {
+  const o = ac.createOscillator();
+  o.type = 'sine';
+  o.frequency.setValueAtTime(freq, t);
+  o.frequency.exponentialRampToValueAtTime(freq * queda, t + dur);
+  const g = ac.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(amp, t + 0.0015);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g).connect(destino);
+  o.start(t); o.stop(t + dur + 0.02);
+}
+
+// O estalo do contato: um pingo de ruído só com os agudos.
+function estalo(ac, destino, t, dur, amp) {
+  const n = Math.max(1, Math.floor(ac.sampleRate * dur));
   const buf = ac.createBuffer(1, n, ac.sampleRate);
   const d = buf.getChannelData(0);
-  for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n) ** 4;
+  for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n) ** 3;
   const src = ac.createBufferSource();
   src.buffer = buf;
   const filtro = ac.createBiquadFilter();
-  filtro.type = 'bandpass'; filtro.frequency.value = freq; filtro.Q.value = 1.4;
-  const ganho = ac.createGain();
-  ganho.gain.value = vol;
-  src.connect(filtro).connect(ganho).connect(ac.destination);
+  filtro.type = 'highpass'; filtro.frequency.value = 2200;
+  const g = ac.createGain();
+  g.gain.value = amp;
+  src.connect(filtro).connect(g).connect(destino);
   src.start(t);
+}
+
+// Peça de madeira batendo no tabuleiro: baque grave do tabuleiro + "toc" da peça + estalo do contato.
+// grave < 1 deixa mais encorpado (captura); cada batida varia um pouco, para não soar robótica.
+function batida(ac, t, vol = 1, grave = 1) {
+  const v = grave * (0.95 + Math.random() * 0.1);
+  const saida = ac.createGain();
+  saida.gain.value = 0.42 * vol;   // as partes somadas ficam abaixo de 1: não estoura
+  const abafa = ac.createBiquadFilter();
+  abafa.type = 'lowpass'; abafa.frequency.value = 5000;
+  saida.connect(abafa).connect(ac.destination);
+  parcial(ac, saida, t, 165 * v, 0.11, 0.9, 0.6);     // o tabuleiro
+  parcial(ac, saida, t, 780 * v, 0.05, 0.55, 0.96);   // a peça (dois modos que não são harmônicos,
+  parcial(ac, saida, t, 1870 * v, 0.028, 0.3, 0.97);  //  é o que faz soar madeira e não sino)
+  estalo(ac, saida, t, 0.006, 0.5);
 }
 
 function tom(ac, t, freq, dur, vol) {
@@ -97,10 +136,11 @@ function tom(ac, t, freq, dur, vol) {
 }
 
 const SONS = {
-  lance: (ac, t) => toc(ac, t, 1500, 0.06, 1.2),
-  captura: (ac, t) => { toc(ac, t, 850, 0.08, 1.5); toc(ac, t + 0.045, 1400, 0.06, 0.9); },
-  xeque: (ac, t) => { toc(ac, t, 1500, 0.06, 1); tom(ac, t + 0.03, 880, 0.2, 0.12); },
-  fim: (ac, t) => [523.25, 659.25, 783.99].forEach((f, i) => tom(ac, t + i * 0.12, f, 0.4, 0.13)),
+  lance: (ac, t) => batida(ac, t),
+  // captura: a peça que sai bate na outra e a que chega bate firme no tabuleiro
+  captura: (ac, t) => { batida(ac, t, 0.5, 1.25); batida(ac, t + 0.055, 1, 0.85); },
+  xeque: (ac, t) => { batida(ac, t, 1.1); tom(ac, t + 0.04, 880, 0.22, 0.09); },
+  fim: (ac, t) => { batida(ac, t); [523.25, 659.25, 783.99].forEach((f, i) => tom(ac, t + 0.1 + i * 0.12, f, 0.4, 0.1)); },
 };
 
 export const som = {
@@ -197,7 +237,9 @@ export function ligarMovimento(board, {
 
   function moverPeca(e) {
     const r = board.getBoundingClientRect(), lado = r.width / 8;
-    arr.el.style.transform = `translate(${e.clientX - r.left - lado / 2}px, ${e.clientY - r.top - lado / 2}px)`;
+    // o aumento vai DEPOIS do translate: com a propriedade CSS `scale`, o navegador aumentava também
+    // o deslocamento, e a peça fugia do dedo/mouse quanto mais longe do canto do tabuleiro
+    arr.el.style.transform = `translate(${e.clientX - r.left - lado / 2}px, ${e.clientY - r.top - lado / 2}px) scale(1.12)`;
   }
 
   toque.addEventListener('pointerdown', e => {
@@ -275,6 +317,7 @@ export function criarTabuleiro(el, { aoMover = () => {} } = {}) {
   const translate = sq => { const [x, y] = xyDaCasa(sq, st.virado); return `translate(${x * 100}%, ${y * 100}%)`; };
 
   function desenharCasas() {
+    const xeque = casaEmXeque(st.chess.fen());
     let html = '';
     for (let r = 0; r < 8; r++) {
       for (let c = 0; c < 8; c++) {
@@ -284,8 +327,9 @@ export function criarTabuleiro(el, { aoMover = () => {} } = {}) {
         const cls = ['sq', (f + fileira) % 2 === 1 ? 'dark' : 'light'];
         if (st.ultimo && (sq === st.ultimo.from || sq === st.ultimo.to)) cls.push('ultimo');
         if (st.marcas[sq]) cls.push(st.marcas[sq]);
+        if (sq === xeque) cls.push('xeque');
         const p = st.chess.get(sq);
-        const rotulo = p ? `${sq}: ${PIECE_NAME[p.type].toLowerCase()} ${NOME_COR[p.color]}` : sq;
+        const rotulo = (p ? `${sq}: ${PIECE_NAME[p.type].toLowerCase()} ${NOME_COR[p.color]}` : sq) + (sq === xeque ? ', em xeque' : '');
         let dentro = '';
         if (c === 0) dentro += `<span class="coord rank">${fileira}</span>`;
         if (r === 7) dentro += `<span class="coord file">${COLUNAS[f]}</span>`;

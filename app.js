@@ -6,7 +6,8 @@ import {
 import { initStats, showStats, carregarEstatisticas } from './stats.js';
 import { initConta } from './conta.js';
 import { initTreino, showTreino, atualizarContador } from './treino.js';
-import { som, tipoDeSom, ligarMovimento } from './tabuleiro.js';
+import { som, tipoDeSom, ligarMovimento, casaEmXeque } from './tabuleiro.js';
+import { initJogo, abrirJogo } from './jogo.js';
 
 const $ = s => document.querySelector(s);
 
@@ -140,7 +141,8 @@ function renderBoard(animate) {
   const last = rv ? rv.m : game && cur > 0 ? game.moves[cur - 1] : null;
 
   const tint = last ? (last.cls ? CATS[last.cls].color : '#f2cf5b') : '';
-  const sKey = `${state.flipped}|${last ? last.from + last.to : ''}|${tint}`;
+  const xeque = casaEmXeque(fen);
+  const sKey = `${state.flipped}|${last ? last.from + last.to : ''}|${tint}|${xeque}`;
   if (sKey !== ui.squaresKey) {
     ui.squaresKey = sKey;
     let html = '';
@@ -150,7 +152,7 @@ function renderBoard(animate) {
         const rank = state.flipped ? r + 1 : 8 - r;
         const sq = 'abcdefgh'[f] + rank;
         const shade = (f + rank) % 2 === 1 ? 'dark' : 'light';
-        let inner = '';
+        let inner = sq === xeque ? '<div class="xeque"></div>' : '';
         if (last && (sq === last.from || sq === last.to)) inner += `<div class="tint" style="background:${tint}6b"></div>`;
         if (c === 0) inner += `<span class="coord rank">${rank}</span>`;
         if (r === 7) inner += `<span class="coord file">${'abcdefgh'[f]}</span>`;
@@ -760,6 +762,17 @@ $('#rvNext').onclick = () => {
 };
 $('#rvExit').onclick = sairRevisao;
 $('#varSair').onclick = () => sairVariante();
+// Jogar contra o Stockfish a partir da posição mostrada (da partida ou da variante).
+$('#btnJogar').onclick = () => {
+  stopPlay();
+  const g = state.game;
+  const origem = { inicioFen: g ? g.startFen || null : null, lances: [] };
+  if (g) {
+    origem.lances = g.moves.slice(0, state.var ? state.var.base : state.cur).map(m => m.lan);
+    if (state.var) origem.lances.push(...state.var.moves.slice(0, state.var.cur).map(m => m.lan));
+  }
+  abrirJogo(origem);
+};
 $('#summary').addEventListener('click', e => { if (e.target.closest('[data-review]')) irMomento(0); });
 $('#btnAnalyze').onclick = () => loadAndAnalyze();
 $('#moves').onclick = e => {
@@ -825,8 +838,10 @@ function showView(name) {
   $('#analysisView').classList.toggle('active', name === 'analise');
   $('#statsView').classList.toggle('active', name === 'stats');
   $('#treinoView').classList.toggle('active', name === 'treino');
+  $('#jogoView').classList.toggle('active', name === 'jogo');
   if (name === 'stats') { stopPlay(); showStats(); }
   else if (name === 'treino') { stopPlay(); showTreino(); }
+  else if (name === 'jogo') stopPlay();
   else {
     requestAnimationFrame(moveInk);
     // se as estatísticas tomaram o motor no meio da análise, retoma
@@ -1014,6 +1029,7 @@ if (location.protocol === 'file:') $('#fileWarn').hidden = false;
 initStats({ openGame, topProgress, accColor, notationPt: () => state.pt });
 initConta();
 initTreino({ openGame });
+initJogo({ openGame, showView, notacaoPt: () => state.pt });
 // Entrou, saiu ou mudou as contas: recarrega as análises do servidor (sem avisar das antigas).
 const recarregarServidor = () => { seenHashes = null; refreshServer(); };
 window.addEventListener('auth-mudou', () => { if (!auth.token()) principalCarregada = null; recarregarServidor(); });

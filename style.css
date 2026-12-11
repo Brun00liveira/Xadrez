@@ -668,7 +668,7 @@ button.conta-estrela:hover { color: #e8b53f; background: rgba(232,181,63,.12); }
   border: calc(100cqw / 8 * .08) solid rgba(20,30,20,.3); }
 .mov-toque { position: absolute; inset: 0; z-index: 4; touch-action: none; -webkit-tap-highlight-color: transparent; }
 .board.movel:not(.travado) .mov-toque { cursor: pointer; }
-.piece.arrastando { transition: none !important; z-index: 3; scale: 1.12; filter: drop-shadow(0 8px 10px rgba(0,0,0,.35)); cursor: grabbing; }
+.piece.arrastando { transition: none !important; z-index: 3; filter: drop-shadow(0 8px 10px rgba(0,0,0,.35)); cursor: grabbing; }
 .promo {
   position: absolute; inset: 0; z-index: 5; display: grid; place-items: center;
   background: rgba(10,12,14,.55); animation: fadeIn .15s ease both;
@@ -760,3 +760,34 @@ button.conta-estrela:hover { color: #e8b53f; background: rgba(232,181,63,.12); }
 .vmv.cur { background: var(--card-3); color: var(--text); font-weight: 700; }
 .vmv .badge { width: 16px; height: 16px; font-size: 8px; }
 .mvar-sair { margin-left: 6px; border: 0; background: none; color: #6fd8c4; cursor: pointer; font-size: 12.5px; text-decoration: underline; }
+
+/* ---------- Jogar contra o Stockfish ---------- */
+.ctl.jogar { flex: 1.6; display: flex; align-items: center; justify-content: center; gap: 6px; color: #cfd2d6; font-weight: 700; font-size: 13px; white-space: nowrap; }
+.ctl.jogar svg { flex-shrink: 0; }
+@media (max-width: 560px) { .ctl.jogar span { display: none; } .ctl.jogar { flex: 1; } }
+.jogo-view .comment { margin-left: 0; }
+.jogo-view .comment .head { white-space: normal; }
+.jg-form .jg-cores { display: flex; gap: 8px; margin-top: 4px; }
+.jg-cores label { flex: 1; cursor: pointer; }
+.jg-cores input { position: absolute; opacity: 0; pointer-events: none; }
+.jg-cores span {
+  display: block; padding: 9px 0; border-radius: 10px; border: 1px solid var(--line); background: #1a1c20;
+  text-align: center; font-size: 14px; font-weight: 650; color: var(--muted);
+}
+.jg-cores input:checked + span { background: var(--card-3); color: var(--text); border-color: var(--accent); }
+.jg-cores input:focus-visible + span { outline: 2px solid var(--accent-2); }
+.jg-lances {
+  display: flex; flex-wrap: wrap; gap: 2px 4px; align-items: baseline; max-height: 260px; overflow-y: auto;
+  padding: 8px 10px; border-radius: 10px; background: rgba(0,0,0,.15); font-size: 14px; line-height: 1.8;
+}
+.jg-num { color: var(--muted); margin-left: 4px; font-variant-numeric: tabular-nums; }
+.jg-lance { padding: 0 5px; border-radius: 6px; }
+.jg-lance.ultimo { background: var(--card-3); font-weight: 700; }
+.jg-sec { width: 100%; margin-top: 8px; }
+.btn:disabled { opacity: .45; cursor: default; }
+
+/* Rei em xeque: brilho vermelho embaixo da peça (análise usa .sq .xeque; Jogo/Treino usam .sq.xeque) */
+.sq .xeque, .board .sq.xeque::before {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: radial-gradient(circle, rgba(255,40,40,1) 0%, rgba(231,0,0,1) 25%, rgba(169,0,0,0) 89%, rgba(158,0,0,0) 100%);
+}

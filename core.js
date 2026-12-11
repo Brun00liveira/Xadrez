@@ -153,6 +153,8 @@ function getEngine() {
 export function useEngineTransport(factory) { transportFactory = factory; engine = null; }
 // Motor independente (o servidor roda vários em paralelo, cada um com sua partida).
 export const createEngine = (transport, opts) => new Engine(transport, opts);
+// Motor próprio da página, separado do da análise (jogar contra o Stockfish não mexe nos jobs).
+export const createPageEngine = opts => new Engine(transportFactory(), opts);
 export function closeEngine() {
   if (engine && engine.t.close) engine.t.close();
   engine = null;

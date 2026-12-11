@@ -20,8 +20,8 @@ Ao terminar uma tarefa, atualize a situação dela no backlog.
 | Arquivo | Papel |
 |---|---|
 | `core.js` | Regras compartilhadas por página e servidor: PGN, classificação, explicações, precisão, `analyzeGame`, `REGRAS_VERSAO`. Roda no navegador **e** no Node: nada de DOM nem de `fs` aqui. |
-| `app.js`, `stats.js`, `conta.js`, `treino.js` | Telas (JS puro, módulos ES). Sem framework. |
-| `tabuleiro.js` | Tabuleiro clicável (só lances legais, promoção, setas). Usado no Treino. |
+| `app.js`, `stats.js`, `conta.js`, `treino.js`, `jogo.js` | Telas (JS puro, módulos ES). Sem framework. `jogo.js` = jogar contra o Stockfish (motor próprio, `createPageEngine`). |
+| `tabuleiro.js` | Mover peças (`ligarMovimento`: arrastar/clicar, promoção), sons (WebAudio) e o tabuleiro simples do Treino e do Jogo. |
 | `servidor/servidor.js` | Sobe tudo: HTTP, coletor, workers. Sai quieto se a porta já estiver em uso. |
 | `servidor/http.js` | Roteador: arquivos estáticos (com lista de pastas bloqueadas), API, cabeçalhos de segurança. |
 | `servidor/auth.js` | Senha (scrypt), tokens (só o SHA-256 vai para o banco), limite de tentativas. |

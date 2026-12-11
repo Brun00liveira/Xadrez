@@ -54,3 +54,12 @@ test('som de cada lance', () => {
   assert.equal(tipoDeSom(null), null);
   assert.doesNotThrow(() => som.tocar('lance'), 'sem navegador, o som só não toca');
 });
+
+test('casaEmXeque acha o rei do lado que joga quando ele está em xeque', async () => {
+  const { casaEmXeque } = await import('../tabuleiro.js');
+  assert.equal(casaEmXeque('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'), null, 'posição inicial: ninguém em xeque');
+  assert.equal(casaEmXeque('rnbqkbnr/ppp2ppp/3p4/1B2p3/4P3/8/PPPP1PPP/RNBQK1NR b KQkq - 1 3'), 'e8', 'Bb5+ nas pretas');
+  assert.equal(casaEmXeque('rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3'), 'e1', 'mate do louco: rei branco');
+  assert.equal(casaEmXeque('8/8/8/8/8/8/8/k6K w - - 0 1 lixo'), null, 'FEN estranho não quebra');
+  assert.equal(casaEmXeque('isso não é fen'), null);
+});

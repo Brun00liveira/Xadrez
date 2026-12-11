@@ -12,7 +12,7 @@ para todas.
 |---|---|---|---|
 | 1 | ⭐ Puzzles com os seus erros (revisão espaçada) | `xadrez-puzzles` | **feito** |
 | 2 | ⭐ Revisão por momentos-chave | `xadrez-momentos-chave` | **feito** |
-| 4 | Tabuleiro interativo: arrastar, sons, variantes, jogar contra o Stockfish | `xadrez-tabuleiro-interativo` | fases 1 e 2 feitas (arrastar, clicar, sons, variantes); falta jogar contra o Stockfish (3) |
+| 4 | Tabuleiro interativo: arrastar, sons, variantes, jogar contra o Stockfish | `xadrez-tabuleiro-interativo` | **feito** |
 | 5 | Lances de teoria (📖) e saída da teoria | `xadrez-teoria-aberturas` | a fazer |
 | 6 | Mais táticas com nome (cravada, descoberto, sobrecarga, corredor) | `xadrez-taticas` | a fazer |
 | 7 | Estatísticas avançadas: relógio, conversão de vantagem, evolução | `xadrez-estatisticas-avancadas` | a fazer |
@@ -43,3 +43,4 @@ tabuleiro (arrastar e clicar, mouse e toque, promoção); `criarTabuleiro()` é 
 | Conta principal do Chess.com | [tarefa](conta-principal.md) |
 | Puzzles com os seus erros, revisão espaçada e aba "Treino" | `servidor/puzzles.js`, `treino.js`, `tabuleiro.js` |
 | Revisão por momentos-chave (botão "Revisar", pontos no gráfico) | `momentosChave()` no `core.js`, `app.js` |
+| Tabuleiro interativo: arrastar/clicar, sons, variantes e jogar contra o Stockfish | `tabuleiro.js`, `jogo.js`, `app.js` |
